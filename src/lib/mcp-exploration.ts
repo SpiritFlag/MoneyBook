@@ -224,13 +224,15 @@ export function inspectLoans(book: Book, q: z.infer<typeof loansSchema>, now = n
 
 export function inspectRecurring(book: Book, q: z.infer<typeof recurringSchema>, now = new Date()) {
   const month = q.month ?? todayInSeoul(now).slice(0, 7);
-  const rows = recurringRows(book.expenses, month);
+  const rows = recurringRows(book.expenses, month, book.recurringEnds);
   const groups = [...new Set(book.expenses.filter(e => e.monthlyRecurring || e.recurringSeriesId).map(e => recurringSeries(e)!))];
   if (q.seriesId && !groups.includes(q.seriesId)) throw new RepositoryError("반복 시리즈를 찾을 수 없어요.", 404);
   const histories = groups.filter(id => !q.seriesId || id === q.seriesId).map(id => {
     const history = book.expenses.filter(e => recurringSeries(e) === id).sort((a, b) => a.paymentDate.localeCompare(b.paymentDate) || a.id.localeCompare(b.id));
     const current = rows.find(r => r.id === id);
-    return { seriesId: id, title: history.at(-1)!.title, visibleInMonth: !!current, monthlyRecurringAsOfMonth: current?.latest.monthlyRecurring ?? false, recordingStatus: current?.current.length ? "recorded" : current ? "unrecorded" : "not_listed_for_month", currentRecordIds: current?.current.map(e => e.id) ?? [], previousRecordId: current?.previous?.id ?? null, recordedCount: history.length, latest: expenseBrief(history.at(-1)!, book.operations) };
+    const firstInactiveMonth = book.recurringEnds?.find(end => end.seriesId === id)?.month ?? null;
+    const active = Boolean(current?.latest.monthlyRecurring) && (!firstInactiveMonth || month < firstInactiveMonth);
+    return { seriesId: id, title: history.at(-1)!.title, firstInactiveMonth, visibleInMonth: !!current, monthlyRecurringAsOfMonth: active, recordingStatus: current?.current.length ? "recorded" : current ? "unrecorded" : "not_listed_for_month", currentRecordIds: current?.current.map(e => e.id) ?? [], previousRecordId: current?.previous?.id ?? null, recordedCount: history.length, latest: expenseBrief(history.at(-1)!, book.operations) };
   });
   const history = q.seriesId ? book.expenses.filter(e => recurringSeries(e) === q.seriesId).sort((a, b) => a.paymentDate.localeCompare(b.paymentDate) || a.id.localeCompare(b.id)) : [];
   const entries = history.map((e, i) => {

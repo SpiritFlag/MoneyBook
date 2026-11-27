@@ -14,12 +14,12 @@ import { loanSampleSchema, loanBatchSchema, type LoanSample } from "./loan";
 import { trashEntrySchema, retainedTrash, type TrashEntry } from "./trash";
 import { loanPaymentInputSchema, loanPaymentExpense, loanScheduleKey, loanScheduleBasis, loansWithPayments, validateLoanPayments, type LoanPaymentInput } from "./loan-payment";
 import { monthlyLoanPayments } from "./monthly-loan-payments";
-import { recurringSeries, shiftMonth } from "./recurring";
+import { isRecurringEnded, recurringEndSchema, recurringRows, recurringSeries, shiftMonth, type RecurringEnd } from "./recurring";
 
 export class RepositoryError extends Error {
   constructor(message: string, public status: number) { super(message); this.name = "RepositoryError"; }
 }
-export const storedSchema = z.object({ version: z.literal(1), gameCurrencies: z.array(gameCurrencySchema).default([]), cards: z.array(cardSchema).default([]), expenses: z.array(expenseSchema), assets: z.array(assetSchema).default([]), operations: z.array(operationSchema).default([]), loans: z.array(loanSampleSchema).default([]), trash: z.array(trashEntrySchema).optional() });
+export const storedSchema = z.object({ version: z.literal(1), gameCurrencies: z.array(gameCurrencySchema).default([]), cards: z.array(cardSchema).default([]), expenses: z.array(expenseSchema), assets: z.array(assetSchema).default([]), operations: z.array(operationSchema).default([]), loans: z.array(loanSampleSchema).default([]), trash: z.array(trashEntrySchema).optional(), recurringEnds: z.array(recurringEndSchema).optional() });
 export type Book = z.infer<typeof storedSchema>;
 export type PersistBook = (book: Book) => Promise<void>;
 export interface BookStorage {
@@ -113,6 +113,13 @@ export function createBookRepository(storage: BookStorage) {
         return expenses;
       }
       if (index >= 0 && expenses[index].revision !== expectedRevision) throw new RepositoryError("다른 화면에서 이 거래가 바뀌었어요. 현재 입력을 복사해 두고 최신 거래를 다시 열어 주세요.", 409);
+      const month = input.paymentDate.slice(0, 7);
+      const seriesId = input.recurringSeriesId;
+      if (seriesId && isRecurringEnded(book.recurringEnds, seriesId, month)) {
+        const existing = expenses[index];
+        if (!existing || recurringSeries(existing) !== seriesId || existing.paymentDate.slice(0, 7) !== month)
+          throw new RepositoryError("이 달에는 이미 반복이 종료됐어요. 반복 거래 관리에서 확인해 주세요.", 409);
+      }
       if (index < 0 && input.recurringSourceId) {
         const source = expenses.find(e => e.id === input.recurringSourceId);
         if (!source?.monthlyRecurring || source.useKind !== "period" || input.recurringSeriesId !== recurringSeries(source) || shiftMonth(input.paymentDate.slice(0, 7), -1) !== source.paymentDate.slice(0, 7)) throw new RepositoryError("지난달 반복 거래가 바뀌었어요. 반복 거래 관리에서 다시 불러와 주세요.", 409);
@@ -142,6 +149,21 @@ export function createBookRepository(storage: BookStorage) {
       if (index >= 0) expenses[index] = record; else expenses.unshift(record);
       await write(book, persist);
       return expenses;
+    });
+  }
+  function recurringSnapshot(book: Book) {
+    return { expenses: book.expenses.filter(e => e.monthlyRecurring || e.recurringSeriesId), ends: book.recurringEnds ?? [] };
+  }
+  function endRecurring(input: RecurringEnd) {
+    const { seriesId, month } = recurringEndSchema.parse(input);
+    return enqueue(async (book, persist) => {
+      if (isRecurringEnded(book.recurringEnds, seriesId, month)) return recurringSnapshot(book);
+      const row = recurringRows(book.expenses, month, book.recurringEnds).find(row => row.id === seriesId);
+      if (!row) throw new RepositoryError("이 달에 종료할 반복 거래를 찾을 수 없어요.", 404);
+      if (row.current.length) throw new RepositoryError("이미 입력한 달이에요. 반복이 끝난 다음 달을 선택해 주세요.", 409);
+      book.recurringEnds = [...(book.recurringEnds ?? []).filter(end => end.seriesId !== seriesId), { seriesId, month }];
+      await persist(book);
+      return recurringSnapshot(book);
     });
   }
   function reorderAssets(input: AssetOrderInput): Promise<Asset[]> {
@@ -413,7 +435,7 @@ export function createBookRepository(storage: BookStorage) {
       return { added, total: book.loans.length };
     });
   }
-  return { reorderAssets, setAssetVisibility, listMonthlyLoanPayments, saveLoanPayment, listTrash: async () => retainedTrash((await read()).trash ?? []), moveToTrash, restoreTrash, listGameCurrencies: async () => (await read()).gameCurrencies, saveGameCurrency, listCards: async () => (await read()).cards, saveCard, list: async () => (await read()).expenses, listAssets: async () => (await read()).assets, listOperations: async () => (await read()).operations, listLoans: async () => { const book = await read(); return loansWithPayments(book.loans, book.expenses); }, importLoans, save, saveAsset, saveOperation };
+  return { endRecurring, listRecurring: async () => recurringSnapshot(await read()), reorderAssets, setAssetVisibility, listMonthlyLoanPayments, saveLoanPayment, listTrash: async () => retainedTrash((await read()).trash ?? []), moveToTrash, restoreTrash, listGameCurrencies: async () => (await read()).gameCurrencies, saveGameCurrency, listCards: async () => (await read()).cards, saveCard, list: async () => (await read()).expenses, listAssets: async () => (await read()).assets, listOperations: async () => (await read()).operations, listLoans: async () => { const book = await read(); return loansWithPayments(book.loans, book.expenses); }, importLoans, save, saveAsset, saveOperation };
 }
 
 // HMR 때 검증·저장 함수는 새로 만들고 쓰기 큐만 공유합니다.

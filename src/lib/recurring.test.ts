@@ -115,3 +115,58 @@ test("저장·재조회로 설정과 명세를 보존하고 동시 중복 기록
     assert.equal(reopened.previous?.id, original.id);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("미기록 월에서 종료하면 직전 월까지의 후보와 이미 저장된 이후 결제를 보존한다", () => {
+  const october = source();
+  const january = source({ id: "january", recurringSeriesId: october.id, paymentDate: "2027-01-31" });
+  const other = source({ id: "other" });
+  const expenses = [october, january, other];
+  const ends = [{ seriesId: october.id, month: "2026-12" }];
+  const rows = (month: string) => recurringRows(expenses, month, ends);
+
+  assert.equal(rows("2026-10").find(row => row.id === october.id)?.current[0].id, october.id);
+  assert.equal(rows("2026-11").find(row => row.id === october.id)?.previous?.id, october.id);
+  assert.deepEqual(rows("2026-12").map(row => row.id), [other.id]);
+  assert.equal(rows("2027-01").find(row => row.id === october.id)?.current[0].id, january.id);
+  assert.deepEqual(rows("2027-02").map(row => row.id), [other.id]);
+});
+
+test("반복 종료는 재시도와 원거래 복원 후에도 유지되며 열린 초안과 결제월 이동을 막는다", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moneybook-end-recurring-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const filename = path.join(directory, "book.json");
+  const repo = createExpenseRepository(filename, undefined, []);
+  await repo.save(source(), "source", null);
+  const original = (await repo.list())[0];
+  const draft = recurringDraft(original, "2026-11");
+  const end = { seriesId: original.id, month: "2026-11" };
+
+  await assert.rejects(repo.endRecurring({ ...end, month: "2026-10" }), { status: 409 });
+  assert.deepEqual((await repo.listRecurring()).ends, []);
+  await repo.endRecurring(end);
+  await repo.endRecurring(end);
+  await assert.rejects(repo.save(draft, "stale-draft", null), { status: 409 });
+  await assert.rejects(repo.save({ ...original, paymentDate: "2026-11-01" }, original.id, original.revision), { status: 409 });
+  assert.deepEqual(await repo.list(), [original]);
+
+  const trashed = await repo.moveToTrash("expense", original.id, original.revision);
+  await repo.restoreTrash(trashed.id);
+  const { expenses, ends } = await createExpenseRepository(filename, undefined, []).listRecurring();
+  assert.deepEqual(ends, [end]);
+  assert.equal(recurringRows(expenses, "2026-10", ends)[0].current[0].id, original.id);
+  assert.deepEqual(recurringRows(expenses, "2026-11", ends), []);
+});
+
+test("지난달 내역이 없는 행도 선택월부터 종료하고 앞선 미기록 월은 나중에 입력할 수 있다", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moneybook-recurring-gap-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const repo = createExpenseRepository(path.join(directory, "book.json"), undefined, []);
+  await repo.save(source(), "source", null);
+  const october = (await repo.list())[0];
+
+  await repo.endRecurring({ seriesId: october.id, month: "2026-12" });
+  await repo.save(recurringDraft(october, "2026-11"), "november", null);
+  const { expenses, ends } = await repo.listRecurring();
+  assert.equal(recurringRows(expenses, "2026-11", ends)[0].current[0].id, "november");
+  assert.deepEqual(recurringRows(expenses, "2026-12", ends), []);
+});

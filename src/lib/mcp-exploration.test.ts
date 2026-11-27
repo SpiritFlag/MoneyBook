@@ -148,6 +148,14 @@ test("반복 시리즈는 금액·간격·미기록을 구분한다", () => {
   assert.equal(item.paymentChangeMinor, 9995);
   assert.equal(item.recurringSourceId, "period");
   assert.equal(result.total, 2);
+  book.recurringEnds = [{ seriesId: "series", month: "2026-11" }];
+  for (const [month, recorded] of [["2026-11", true], ["2026-12", false]] as const) {
+    const report = explore.inspectRecurring(book, explore.recurringSchema.parse({ month, seriesId: "series" }), now);
+    assert.ok("series" in report);
+    assert.equal(report.series.visibleInMonth, recorded);
+    assert.equal(report.series.monthlyRecurringAsOfMonth, false);
+    assert.equal(report.series.recordedCount, 2);
+  }
   assert.throws(() => explore.inspectRecurring(book, explore.recurringSchema.parse({ seriesId: "missing" }), now));
 });
 

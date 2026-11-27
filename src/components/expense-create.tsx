@@ -6,14 +6,20 @@ import { expenseWithAvailableAssets } from "@/lib/entry-assets";
 import { newExpense } from "@/lib/expense";
 import { shiftDate } from "@/lib/date";
 import Link from "next/link";
-import { recurringDraft } from "@/lib/recurring";
+import { isRecurringEnded, recurringDraft, recurringSeries } from "@/lib/recurring";
+import { useRecurring } from "@/lib/use-recurring";
 import type { ExpenseInput } from "@/lib/expense";
 export function ExpenseCreate({ date, assetId, templateId, cardId, recurringId, recurringMonth }: { date: string; assetId?: string; templateId?: string; cardId?: string; recurringId?: string; recurringMonth?: string }) {
   const { data: book, error, retry } = useBook();
+  const series = useRecurring(Boolean(recurringId));
   const data = book?.assets;
   if (!book || error) return <LedgerState error={error} retry={retry} />;
   if (recurringId) {
-    const source = book.expenses.find(entry => entry.id === recurringId);
+    if (!series.data || series.error) return <LedgerState error={series.error} retry={() => { void series.mutate(); }} />;
+    const source = series.data.expenses.find(entry => entry.id === recurringId);
+    if (source && recurringMonth && isRecurringEnded(series.data.ends, recurringSeries(source)!, recurringMonth)) {
+      return <div className="rounded-3xl bg-card p-8"><p>선택한 달에는 이미 반복이 종료됐어요.</p><Link href={`/recurring?month=${recurringMonth}`} className="mt-4 inline-block text-primary">반복 거래 관리로</Link></div>;
+    }
     let recurring: ExpenseInput | undefined;
     try { if (source && recurringMonth) recurring = expenseWithAvailableAssets(recurringDraft(source, recurringMonth), book.assets, book.cards ?? []); } catch { /* Show a recoverable missing-source state. */ }
     if (!recurring) return <div className="rounded-3xl bg-card p-8"><p>지난달 반복 거래를 불러올 수 없어요. 원래 거래의 반복 설정과 조회 월을 확인해 주세요.</p><Link href="/recurring" className="mt-4 inline-block text-primary">반복 거래 관리로</Link></div>;

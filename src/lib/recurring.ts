@@ -1,8 +1,18 @@
 import { parseDateQuery } from "./date";
 import { expenseInputSchema, type Expense, type ExpenseInput } from "./expense";
+import { z } from "zod";
 
 export function validMonth(month: string): boolean {
   return /^\d{4}-\d{2}$/.test(month) && parseDateQuery(`${month}-01`) !== null;
+}
+// month is the first payment month outside the series.
+export const recurringEndSchema = z.object({
+  seriesId: z.string().min(1).max(80),
+  month: z.string().refine(validMonth, "조회 월을 확인해 주세요."),
+});
+export type RecurringEnd = z.infer<typeof recurringEndSchema>;
+export function isRecurringEnded(ends: RecurringEnd[] | undefined, seriesId: string, month: string) {
+  return ends?.some(end => end.seriesId === seriesId && end.month <= month) ?? false;
 }
 export function shiftMonth(month: string, count: number): string | null {
   if (!validMonth(month)) return null;
@@ -23,7 +33,7 @@ function moveDate(date: string, months: number): string {
 export function recurringSeries(expense: ExpenseInput & { id?: string }): string | undefined {
   return expense.recurringSeriesId ?? expense.id;
 }
-export function recurringRows(expenses: Expense[], month: string) {
+export function recurringRows(expenses: Expense[], month: string, ends?: RecurringEnd[]) {
   if (!validMonth(month)) return [];
   const previousMonth = shiftMonth(month, -1);
   const groups = new Map<string, Expense[]>();
@@ -38,7 +48,8 @@ export function recurringRows(expenses: Expense[], month: string) {
     entries.sort((a, b) => b.paymentDate.localeCompare(a.paymentDate) || b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id));
     const latest = entries[0];
     const current = entries.filter(e => e.paymentDate.slice(0, 7) === month);
-    if (!latest.monthlyRecurring && !current.length) return [];
+    const ended = isRecurringEnded(ends, id, month);
+    if ((!latest.monthlyRecurring || ended) && !current.length) return [];
     const previous = entries.find(e => e.monthlyRecurring && e.useKind === "period" && e.paymentDate.slice(0, 7) === previousMonth);
     const paymentDate = current.at(0)?.paymentDate ?? (previous ? moveDate(previous.paymentDate, 1) : null);
     return [{ id, latest, current, previous, paymentDate }];
