@@ -719,7 +719,7 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
           연회비 개별 대조 완료
         </label>
       </div>
-      <div className="space-y-2">
+      <div className="@container space-y-3">
         {unavailable.length ? <div className="rounded-xl bg-secondary/50 p-4 text-sm" role="status">
           다른 명세서에서 확인했거나 이용기간·카드가 바뀐 항목 {unavailable.length}건이 있어요.
           <Button type="button" variant="outline" className="ml-2" onClick={() => change({ ...value,
@@ -730,11 +730,12 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
         {rows.map((row) => (
           <div
             key={row.id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-background/70 p-4"
+            className="rounded-xl border border-border bg-card"
           >
-            <label className="flex min-w-0 items-center gap-3 text-sm">
+            <label className="flex items-start gap-3 px-3 py-3 text-foreground @2xl:items-center @2xl:px-4">
               <input
                 type="checkbox"
+                className="mt-1 size-5 shrink-0 accent-primary @2xl:mt-0"
                 checked={value.selected.includes(row.id)}
                 disabled={row.amount === null}
                 onChange={(e) =>
@@ -748,21 +749,27 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                   })
                 }
               />
-              <span>
-                {row.title}
-                {row.carried ? " · 이전 청구 미확인" : ""}
-                <small className="mt-1 block text-muted-foreground">
-                  {row.date} ·{" "}
-                  {row.amount === null
-                    ? "원화 미확정 · 검산 제외"
-                    : `${row.amount > 0 ? "승인 " : ""}${formatMinor(row.amount, "KRW")}`}
-                </small>
+              <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1 @2xl:grid @2xl:grid-cols-[minmax(0,1fr)_8rem_minmax(12rem,0.85fr)] @2xl:items-center">
+                <span className="w-full min-w-0 @2xl:w-auto">
+                  <strong className="block text-xl leading-snug [overflow-wrap:anywhere]">{row.title}</strong>
+                  {row.carried && <span className="text-sm text-muted-foreground">이전 청구 미확인</span>}
+                </span>
+                <time dateTime={row.date} className="text-lg font-bold whitespace-nowrap tabular-nums">{row.date}</time>
+                <span className="ml-auto flex max-w-full flex-wrap items-baseline justify-end gap-x-2 @2xl:ml-0 @2xl:justify-self-end">
+                  {row.amount === null ? <>
+                    <strong className="text-lg">원화 미확정</strong>
+                    <span className="text-sm text-muted-foreground">검산 제외</span>
+                  </> : <>
+                    {row.amount !== 0 && <span className="text-sm font-medium">{row.amount < 0 ? "취소" : "승인"}</span>}
+                    <strong className="text-2xl leading-tight tabular-nums [overflow-wrap:anywhere]">{formatMinor(row.amount, "KRW")}</strong>
+                  </>}
+                </span>
               </span>
             </label>
-            <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
-              {row.amount !== null && row.amount > 0 ? <div className="w-40 space-y-1">
-                <Field label="청구할인 · 원">
-                  <input className="form-control" aria-label={`${row.title} 청구할인 · 원`} inputMode="numeric" maxLength={20} placeholder="0"
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-b-xl border-t border-border bg-background/45 px-3 py-2 text-sm @2xl:px-4">
+              {row.amount !== null && row.amount > 0 ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <label className="inline-flex items-center gap-2"><span>청구할인 · 원</span>
+                  <input className="h-9 w-24 rounded-lg border border-input bg-card px-2 text-right text-sm tabular-nums" aria-label={`${row.title} 청구할인 · 원`} inputMode="numeric" maxLength={20} placeholder="0"
                     value={value.billingDiscounts?.find(d => d.rowId === row.id)?.amount ?? ""}
                     onChange={e => change({ ...value,
                       billingDiscounts: [
@@ -770,13 +777,11 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                         ...(e.target.value ? [{ rowId: row.id, amount: e.target.value }] : []),
                       ], verified: false,
                     })} />
-                </Field>
-                <p className="text-xs text-muted-foreground">청구 {formatMinor(row.amount - statementDiscount(value, row.id), "KRW")}</p>
+                </label>
+                <p className="text-muted-foreground tabular-nums">청구 {formatMinor(row.amount - statementDiscount(value, row.id), "KRW")}</p>
               </div> : null}
-              <a className="text-xs text-primary" href={row.href}>
-                상세
-              </a>
-              {
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <a className="font-medium text-primary underline-offset-2 hover:underline" href={row.href}>상세</a>
                 <Button
                   type="button"
                   size="sm"
@@ -796,7 +801,7 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                     ? "이월 취소"
                     : "이번 청구에 없음 → 이월"}
                 </Button>
-              }
+              </div>
             </div>
           </div>
         ))}
