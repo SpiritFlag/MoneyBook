@@ -279,11 +279,17 @@ export function daySummary(values: Expense[], date: string) {
 export function monthAmount(value: ExpenseInput, month: string): number | null | undefined {
   const start = (value.useKind === "once" ? bookDate(value.useDate, value.useTime) : value.useDate).slice(0, 7);
   if (value.useKind === "once" || value.allocation === "start") return start === month ? consumptionKrw(value) : undefined;
-  const [year, m] = month.split("-").map(Number);
-  const [sy, sm] = start.split("-").map(Number);
-  const offset = (year - sy) * 12 + m - sm;
-  const [ey, em] = (value.useEnd ?? value.useDate).slice(0, 7).split("-").map(Number);
-  const months = value.allocation === "annual" ? 12 : Math.max(1, (ey - sy) * 12 + em - sm + 1);
+  const [year, monthNumber] = month.split("-").map(Number);
+  const [startYear, startMonth, startDay] = value.useDate.split("-").map(Number);
+  const offset = (year - startYear) * 12 + monthNumber - startMonth;
+  let months = 12;
+  if (value.allocation === "period-months") {
+    const [endYear, endMonth, endDay] = (value.useEnd ?? value.useDate).split("-").map(Number);
+    const lastDayOfMonth = new Date(Date.UTC(endYear, endMonth, 0)).getUTCDate();
+    const cycleStartDay = Math.min(startDay, lastDayOfMonth);
+    const monthDistance = (endYear - startYear) * 12 + endMonth - startMonth;
+    months = endDay >= cycleStartDay ? monthDistance + 1 : monthDistance;
+  }
   if (offset < 0 || offset >= months) return undefined;
   const amount = consumptionKrw(value);
   return amount === null ? null : Math.trunc(amount / months) + (offset === 0 ? amount % months : 0);
