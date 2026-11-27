@@ -60,7 +60,35 @@ test("자산 내용 수정과 새 자산 추가가 정렬과 함께 보존된다
   await assert.rejects(repository.reorderAssets({ expectedIds: ["c", "a", "b"], ids: ["b", "c", "a"] }), { status: 409 });
 });
 
-test("정렬은 저장소 재생성과 계정 격리 이후에도 유지된다", async () => {
+test("숨김은 원장과 순서를 유지하고 일반 자산 수정·중복 요청과 충돌해도 유실되지 않는다", async () => {
+  const { repository, read } = setup({
+    expenses: [{ ...newExpense(date), ...meta, id: "expense", title: "가상 지출", paymentKind: "account", assetId: "a", paymentMethod: "a", paidAmount: "100" }],
+  });
+  const before = read();
+  const hide = { id: "a", hidden: true, revision: 1 };
+  assert.deepEqual(await repository.setAssetVisibility({ ...hide, hidden: false }), before.assets);
+  const [hidden] = await repository.setAssetVisibility(hide);
+  assert.equal(hidden.hidden, true);
+  assert.equal(hidden.revision, 2);
+  assert.deepEqual(read().expenses, before.expenses);
+  assert.deepEqual(assetLedger(hidden, read().expenses), assetLedger(before.assets[0], before.expenses));
+  assert.deepEqual(await repository.setAssetVisibility(hide), read().assets);
+  await assert.rejects(repository.setAssetVisibility({ ...hide, hidden: false }), { status: 409 });
+
+  // A reorder started before the hide must not move the newly hidden row.
+  await assert.rejects(repository.reorderAssets({ expectedIds: ["a", "b", "c"], ids: ["b", "a", "c"] }), { status: 409 });
+  const reordered = await repository.reorderAssets({ expectedIds: ["a", "b", "c"], ids: ["a", "c", "b"] });
+  assert.deepEqual(await repository.reorderAssets({ expectedIds: ["a", "b", "c"], ids: ["a", "c", "b"] }), reordered);
+  await repository.saveAsset({ ...makeAsset("a"), name: "새 이름" }, "a", hidden.revision);
+  const renamed = (await repository.listAssets())[0];
+  assert.equal(renamed.hidden, true);
+  assert.equal(renamed.name, "새 이름");
+  const visible = await repository.setAssetVisibility({ id: renamed.id, hidden: false, revision: renamed.revision });
+  assert.equal(visible[0].hidden, false);
+  assert.deepEqual(visible.map(asset => asset.id), ["a", "c", "b"]);
+});
+
+test("정렬·숨김은 저장소 재생성과 계정 격리 이후에도 유지된다", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "moneybook-asset-order-"));
   try {
     const file = path.join(directory, "first.json");
@@ -69,6 +97,9 @@ test("정렬은 저장소 재생성과 계정 격리 이후에도 유지된다",
     for (const id of ["a", "b", "c"]) await first.saveAsset(makeAsset(id), id, null);
     await first.reorderAssets({ expectedIds: ["a", "b", "c"], ids: ["b", "c", "a"] });
     assert.deepEqual((await createExpenseRepository(file, undefined, []).listAssets()).map(asset => asset.id), ["b", "c", "a"]);
+    await first.setAssetVisibility({ id: "a", hidden: true, revision: 1 });
+    assert.equal((await createExpenseRepository(file, undefined, []).listAssets())[2].hidden, true);
+    await assert.rejects(second.setAssetVisibility({ id: "a", hidden: true, revision: 1 }), { status: 404 });
     assert.deepEqual(await second.listAssets(), []);
     await assert.rejects(second.reorderAssets({ expectedIds: ["a", "b", "c"], ids: ["b", "c", "a"] }), { status: 409 });
   } finally { await rm(directory, { recursive: true, force: true }); }

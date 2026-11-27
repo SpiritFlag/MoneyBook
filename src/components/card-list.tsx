@@ -23,7 +23,7 @@ function StatementSummary({ statement }: { statement?: Operation }) {
 function CardRow({ card, book }: { card: Card; book: BookData }) {
   const debit = card.kind === "debit";
   const activityLabel = debit ? "결제" : "승인";
-  const account = debit && book.assets.find(asset => asset.id === card.assetId && asset.kind === "account");
+  const account = debit ? book.assets.find(asset => asset.id === card.assetId && asset.kind === "account") : undefined;
   return <li className="overflow-hidden rounded-2xl bg-secondary/40">
     <div className="p-5">
       <p className="text-xs text-muted-foreground">{debit ? "체크카드" : "신용카드"}{card.issuer ? ` · ${card.issuer}` : ""}</p>
@@ -37,7 +37,7 @@ function CardRow({ card, book }: { card: Card; book: BookData }) {
         className="mt-4 inline-block text-sm font-medium text-primary hover:underline">{activityLabel} 내역 {cardActivity(card, book).length}건 →</Link>
     </div>
     <div className="flex flex-wrap justify-between gap-3 border-t border-border/50 px-5 py-4 text-sm font-medium text-primary">
-      <Link className="hover:underline" href={`/transactions/new?card=${card.id}`}>이 카드로 지출 기록 →</Link>
+      {!account?.hidden && <Link className="hover:underline" href={`/transactions/new?card=${card.id}`}>이 카드로 지출 기록 →</Link>}
       <Link className="hover:underline" href={`/cards/${card.id}/edit`} aria-label={`${card.name} 수정`}>수정</Link>
     </div>
   </li>;

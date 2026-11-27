@@ -26,6 +26,7 @@ export function CardActivityView({ card, book, today }: { card: Card; book: Book
   const rows = invalid ? [] : cardActivity(card, book, start, end);
   const statements = cardStatements(card, book);
   const draft = statements.find(op => !op.verified);
+  const hiddenAccount = card.kind === "debit" && book.assets.some(asset => asset.id === card.assetId && asset.hidden);
   const statementQuery = new URLSearchParams({ kind: "statement", card: card.id, date: today });
   if (start && !invalid) statementQuery.set("start", start);
   if (end && !invalid) statementQuery.set("end", end);
@@ -36,7 +37,7 @@ export function CardActivityView({ card, book, today }: { card: Card; book: Book
       <h1 className="mt-2 break-words text-3xl font-bold">{card.name} · {card.kind === "debit" ? "결제" : "승인"}내역</h1>
       <p className="mt-3 text-sm leading-6 text-muted-foreground">{card.kind === "debit" ? "실제 결제일 기준으로 지출과 카드 충전을 모아 봐요." : "1차로 승인내역을 확인하고 빠진 거래를 채운 뒤, 명세서에서 청구할인과 총액을 2차 대조하세요."}</p>
       <div className="mt-5 flex flex-wrap gap-2">
-        <Button asChild><Link href={`/transactions/new?card=${card.id}&date=${today}`}>빠진 거래 기록</Link></Button>
+        {!hiddenAccount && <Button asChild><Link href={`/transactions/new?card=${card.id}&date=${today}`}>빠진 거래 기록</Link></Button>}
         {card.kind !== "debit" ? <Button asChild variant="secondary"><Link aria-disabled={invalid} onClick={e => { if (invalid) e.preventDefault(); }} href={draft ? `/records/${draft.id}/edit` : `/records/new?${statementQuery}`}>{draft ? "임시저장 명세서 2차 대조 →" : "명세서 2차 대조 →"}</Link></Button> : null}
       </div>
       {card.kind !== "debit" && draft ? <p className="mt-3 text-xs leading-6 text-muted-foreground">진행 중인 {draft.month} 명세서는 저장한 이용기간({draft.start} ~ {draft.end})으로 이어서 열어요.</p> : null}
@@ -67,7 +68,7 @@ export function CardActivityView({ card, book, today }: { card: Card; book: Book
           </div>
         </li>)}
       </ul>
-      {!invalid && !rows.length ? <p className="py-10 text-center text-sm text-muted-foreground">이 기간에 기록한 내역이 없어요. 기간을 바꾸거나 빠진 거래를 기록해 주세요.</p> : null}
+      {!invalid && !rows.length ? <p className="py-10 text-center text-sm text-muted-foreground">이 기간에 기록한 내역이 없어요. {hiddenAccount ? "조회 기간을 바꿔 보세요." : "기간을 바꾸거나 빠진 거래를 기록해 주세요."}</p> : null}
     </section>
     {card.kind !== "debit" && statements.length ? <section className="book-sheet mt-6 rounded-3xl bg-card p-5 sm:p-7">
       <h2 className="font-semibold">이 카드의 명세서</h2><ul className="mt-4 space-y-2">{statements.map(op => <li key={op.id}><Link className="transaction-link flex flex-wrap justify-between gap-2 rounded-xl bg-background/70 p-4 text-sm text-primary" href={`/records/${op.id}${op.verified ? "" : "/edit"}`}><span>{op.month} · {op.title}</span><span>{op.payment ? "납부 완료" : op.verified ? "검산 완료 · 납부 대기" : "임시저장 · 대조 이어하기 →"}</span></Link></li>)}</ul>

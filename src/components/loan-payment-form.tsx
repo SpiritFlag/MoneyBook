@@ -5,6 +5,7 @@ import { useSWRConfig } from "swr";
 import { loanDate, loanWon, type LoanSample, type LoanScheduleRow } from "@/lib/loan";
 import { loanPaymentInputSchema, loanScheduleKey, loanScheduleBasis } from "@/lib/loan-payment";
 import { todayInSeoul } from "@/lib/date";
+import { availableForEntry } from "@/lib/entry-assets";
 import { useAssets } from "@/lib/use-assets";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import type { Expense } from "@/lib/expense";
@@ -19,7 +20,10 @@ export function LoanPaymentForm({ loan, row, existing, onClose, onSaved }: { loa
   const id = useRef<string | null>(existing?.id ?? null);
   const [date, setDate] = useState(existing?.paymentDate ?? row.dueDate ?? todayInSeoul());
   const [time, setTime] = useState(existing?.time ?? null);
-  const [account, setAccount] = useState(existing?.assetId ?? "");
+  const [selectedAccount, setAccount] = useState(existing?.assetId ?? "");
+  const retainedAccount = selectedAccount === existing?.assetId ? selectedAccount : undefined;
+  const accounts = (assets.data ?? []).filter(asset => availableForEntry(asset, retainedAccount) && asset.kind === "account" && asset.currency === "KRW");
+  const account = accounts.some(asset => asset.id === selectedAccount) ? selectedAccount : "";
   const [principal, setPrincipal] = useState(String(existing?.loanPayment?.principal ?? row.principal));
   const [interest, setInterest] = useState(String(existing?.loanPayment?.interest ?? row.interest));
   const [fee, setFee] = useState(String(existing?.loanPayment?.fee ?? row.fee));
@@ -46,7 +50,6 @@ export function LoanPaymentForm({ loan, row, existing, onClose, onSaved }: { loa
     finally { setBusy(false); }
   }
   if (!assets.data || assets.error) return <LedgerState error={assets.error} retry={() => { void assets.mutate(); }} />;
-  const accounts = assets.data.filter(asset => asset.kind === "account" && asset.currency === "KRW");
   return <form onSubmit={submit} onChange={() => setDirty(true)} className="book-sheet rounded-3xl bg-card p-6 sm:p-8">
     <p className="text-sm text-primary">{loan.name}</p><h1 className="mt-2 text-2xl font-semibold">원리금 납입 {existing ? "수정" : "기록"}</h1>
     <div className="my-6 rounded-2xl bg-secondary/50 p-4 text-sm leading-7"><p className="font-medium">{row.displayLabel ?? (row.installment === null ? "상환 일정" : `${row.installment}회차`)} · 예정일 {row.dueDate ? loanDate(row.dueDate) : "미확인"}</p><p>예정 원금 {loanWon(row.principal)} · 이자 {loanWon(row.interest)}{row.fee ? ` · 수수료 ${loanWon(row.fee)}` : ""}</p><p className="mt-1 text-xs text-muted-foreground">예정일과 예정액은 보존해요. 아래에는 실제 출금 내역을 입력해 주세요.</p></div>

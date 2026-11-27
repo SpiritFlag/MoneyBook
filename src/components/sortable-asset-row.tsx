@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { Button } from "./ui/button";
 import { useId } from "react";
 import { useSortable } from "@dnd-kit/react/sortable";
 import { ArrowUpRight, GripVertical } from "lucide-react";
@@ -11,23 +12,28 @@ type RowProps = {
   position: ReturnType<typeof assetPosition>;
   index: number;
   editingOrder: boolean;
-  savingOrder: boolean;
+  saving: boolean;
+  onToggleHidden?: (asset: Asset) => void;
 };
 
-export function SortableAssetRow({ asset, position, index, editingOrder, savingOrder }: RowProps) {
+export function SortableAssetRow({ asset, position, index, editingOrder, saving, onToggleHidden }: RowProps) {
   if (!editingOrder) {
-    return <li className="book-sheet rounded-2xl bg-card px-2 py-2 sm:px-3">
+    return <li className="book-sheet flex items-center gap-1 rounded-2xl bg-card px-2 py-2 sm:gap-2 sm:px-3">
       <AssetLink asset={asset} position={position} />
+      {onToggleHidden && <Button type="button" size="sm" variant="outline" disabled={saving}
+        aria-label={`${asset.name} ${asset.hidden ? "숨김 해제" : "숨기기"}`} onClick={() => onToggleHidden(asset)}>
+        {asset.hidden ? "숨김 해제" : "숨기기"}
+      </Button>}
     </li>;
   }
-  return <ReorderableRow asset={asset} position={position} index={index} savingOrder={savingOrder} />;
+  return <ReorderableRow asset={asset} position={position} index={index} saving={saving} />;
 }
 
-function ReorderableRow({ asset, position, index, savingOrder }: Omit<RowProps, "editingOrder">) {
+function ReorderableRow({ asset, position, index, saving }: Omit<RowProps, "editingOrder" | "onToggleHidden">) {
   const instructions = useId();
-  const { ref, handleRef, isDragSource } = useSortable({ id: asset.id, index, disabled: savingOrder });
+  const { ref, handleRef, isDragSource } = useSortable({ id: asset.id, index, disabled: saving });
   return <li ref={ref} className={`book-sheet relative flex items-center gap-1 rounded-2xl bg-card px-2 py-2 sm:gap-2 sm:px-3 ${isDragSource ? "z-10 ring-2 ring-primary/40 shadow-lg" : ""}`}>
-      <button ref={handleRef} type="button" disabled={savingOrder} aria-label={`${asset.name} 순서 이동`} aria-describedby={instructions} title="잡아서 위아래로 이동" className="flex h-12 w-9 shrink-0 touch-none items-center justify-center rounded-lg text-primary/65 hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-30 enabled:cursor-grab enabled:active:cursor-grabbing">
+      <button ref={handleRef} type="button" disabled={saving} aria-label={`${asset.name} 순서 이동`} aria-describedby={instructions} title="잡아서 위아래로 이동" className="flex h-12 w-9 shrink-0 touch-none items-center justify-center rounded-lg text-primary/65 hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-30 enabled:cursor-grab enabled:active:cursor-grabbing">
         <GripVertical size={20} aria-hidden="true" />
       </button>
       <span id={instructions} className="sr-only">스페이스 또는 엔터로 잡고 위아래 방향키로 이동한 뒤 다시 눌러 놓으세요. Esc로 취소해요.</span>
@@ -53,7 +59,7 @@ function AssetLink({ asset, position }: Pick<RowProps, "asset" | "position">) {
   return <Link href={`/assets/${asset.id}`} className="transaction-link flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-2 sm:gap-4">
       <div className="min-w-0 flex-1">
         <h2 className="break-words text-sm font-semibold sm:text-base">{asset.name}</h2>
-        <p className="mt-1 text-xs text-muted-foreground">{assetKinds[asset.kind]}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{assetKinds[asset.kind]}{asset.hidden && " · 숨김"}</p>
       </div>
       <div className="min-w-0 max-w-[55%] text-right">
         <p className="break-words text-base font-semibold tabular-nums sm:text-lg">{balance}</p>

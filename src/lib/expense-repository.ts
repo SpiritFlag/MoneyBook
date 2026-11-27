@@ -7,7 +7,7 @@ import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { z } from "zod";
 import { expenseInputSchema, expenseSchema, type Expense, type ExpenseInput } from "./expense";
-import { assetInputSchema, assetSchema, assetOrderSchema, type AssetOrderInput, type AssetInput, type Asset } from "./asset";
+import { assetInputSchema, assetSchema, assetOrderSchema, assetVisibilitySchema, type AssetVisibilityInput, type AssetOrderInput, type AssetInput, type Asset } from "./asset";
 import { operationInputSchema, operationSchema, normalizeTransitOperation, validateOperations, operationPostings, statementRows, statementTotal, newOperation, newRow, type Operation, type OperationInput } from "./operations";
 import { seedExpenses } from "./seed-expenses";
 import { loanSampleSchema, loanBatchSchema, type LoanSample } from "./loan";
@@ -144,8 +144,23 @@ export function createBookRepository(storage: BookStorage) {
       if (value.ids.length !== currentIds.length || value.ids.some(id => !byId.has(id))) throw new RepositoryError("자산 목록이 바뀌었어요. 최신 목록에서 순서를 다시 조절해 주세요.", 409);
       if (value.ids.every((id, index) => id === currentIds[index])) return book.assets;
       if (value.expectedIds.length !== currentIds.length || value.expectedIds.some((id, index) => id !== currentIds[index])) throw new RepositoryError("다른 화면에서 자산 순서가 바뀌었어요. 최신 목록에서 다시 조절해 주세요.", 409);
+      if (book.assets.some((asset, index) => asset.hidden && value.ids[index] !== asset.id)) throw new RepositoryError("자산 숨김 상태가 바뀌었어요. 최신 목록에서 순서를 다시 조절해 주세요.", 409);
       book.assets = value.ids.map(id => byId.get(id)!);
       // Only permute existing records; leave asset revisions and financial data intact.
+      await persist(book);
+      return book.assets;
+    });
+  }
+  function setAssetVisibility(input: AssetVisibilityInput): Promise<Asset[]> {
+    const { id, hidden, revision } = assetVisibilitySchema.parse(input);
+    return enqueue(async (book, persist) => {
+      const asset = book.assets.find(item => item.id === id);
+      if (!asset) throw new RepositoryError("자산을 찾을 수 없어요.", 404);
+      if (Boolean(asset.hidden) === hidden) return book.assets;
+      if (asset.revision !== revision) throw new RepositoryError("다른 화면에서 자산이 바뀌었어요. 최신 목록에서 다시 시도해 주세요.", 409);
+      asset.hidden = hidden;
+      asset.revision++;
+      asset.updatedAt = new Date().toISOString();
       await persist(book);
       return book.assets;
     });
@@ -169,7 +184,7 @@ export function createBookRepository(storage: BookStorage) {
       if (previous && (previous.currency !== input.currency || (previous.kind !== input.kind && !reclassify)) && (book.expenses.some((e) => e.assetId === id) || operationPostings(book.operations, book.assets).some((p) => p.assetId === id))) throw new RepositoryError("원장에 거래가 있는 자산의 통화와 종류는 바꿀 수 없어요.", 400);
       if (book.assets.some((a) => a.id !== id && a.name === input.name)) throw new RepositoryError("같은 이름의 자산이 있어요. 구분할 수 있는 이름을 입력해 주세요.", 400);
       const now = new Date().toISOString();
-      const record: Asset = { ...input, id, revision: previous ? previous.revision + 1 : 1, createdAt: previous?.createdAt ?? now, updatedAt: now };
+      const record: Asset = { ...previous, ...input, id, revision: previous ? previous.revision + 1 : 1, createdAt: previous?.createdAt ?? now, updatedAt: now };
       if (previous) book.assets[index] = record; else book.assets.push(record);
       if (previous && reclassify && previous.kind !== input.kind) {
         for (const expense of book.expenses) if (expense.assetId === id && expense.paymentKind === previous.kind) { expense.paymentKind = input.kind; expense.revision++; expense.updatedAt = now; }
@@ -361,7 +376,7 @@ export function createBookRepository(storage: BookStorage) {
       return { added, total: book.loans.length };
     });
   }
-  return { reorderAssets, listMonthlyLoanPayments, saveLoanPayment, listTrash: async () => retainedTrash((await read()).trash ?? []), moveToTrash, restoreTrash, listGameCurrencies: async () => (await read()).gameCurrencies, saveGameCurrency, listCards: async () => (await read()).cards, saveCard, list: async () => (await read()).expenses, listAssets: async () => (await read()).assets, listOperations: async () => (await read()).operations, listLoans: async () => { const book = await read(); return loansWithPayments(book.loans, book.expenses); }, importLoans, save, saveAsset, saveOperation };
+  return { reorderAssets, setAssetVisibility, listMonthlyLoanPayments, saveLoanPayment, listTrash: async () => retainedTrash((await read()).trash ?? []), moveToTrash, restoreTrash, listGameCurrencies: async () => (await read()).gameCurrencies, saveGameCurrency, listCards: async () => (await read()).cards, saveCard, list: async () => (await read()).expenses, listAssets: async () => (await read()).assets, listOperations: async () => (await read()).operations, listLoans: async () => { const book = await read(); return loansWithPayments(book.loans, book.expenses); }, importLoans, save, saveAsset, saveOperation };
 }
 
 // HMR 때 검증·저장 함수는 새로 만들고 쓰기 큐만 공유합니다.

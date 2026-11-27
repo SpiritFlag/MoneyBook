@@ -40,8 +40,14 @@ export const assetInputSchema = z.object({
   if (value.currency !== "KRW" && value.valuationRate !== null && rateUnits(value.valuationRate) === null) ctx.addIssue({ code: "custom", path: ["valuationRate"], message: "환율은 0 이상, 정수 9자리·소수 8자리까지 입력해 주세요." });
 });
 export type AssetInput = z.infer<typeof assetInputSchema>;
-export const assetSchema = assetInputSchema.safeExtend({ id: z.string().min(1).max(80), revision: z.number().int().positive(), createdAt: z.string(), updatedAt: z.string() });
+export const assetSchema = assetInputSchema.safeExtend({ hidden: z.boolean().optional(), id: z.string().min(1).max(80), revision: z.number().int().positive(), createdAt: z.string(), updatedAt: z.string() });
 export type Asset = z.infer<typeof assetSchema>;
+export const assetVisibilitySchema = z.object({
+  id: z.string().min(1).max(80),
+  hidden: z.boolean(),
+  revision: z.number().int().positive(),
+});
+export type AssetVisibilityInput = z.infer<typeof assetVisibilitySchema>;
 const orderedAssetIds = z.array(z.string().min(1).max(80)).max(1000);
 export const assetOrderSchema = z.object({ ids: orderedAssetIds, expectedIds: orderedAssetIds }).superRefine((value, ctx) => {
   for (const field of ["ids", "expectedIds"] as const) if (new Set(value[field]).size !== value[field].length) ctx.addIssue({ code: "custom", path: [field], message: "자산 순서에 중복이 있어요." });

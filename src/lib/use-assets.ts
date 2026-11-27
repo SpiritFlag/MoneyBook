@@ -1,6 +1,6 @@
 "use client";
 import useSWR from "swr";
-import type { Asset, AssetInput, AssetOrderInput } from "./asset";
+import type { Asset, AssetInput, AssetOrderInput, AssetVisibilityInput } from "./asset";
 export const assetsKey = "/api/assets";
 async function fetchAssets(url: string): Promise<Asset[]> {
   const response = await fetch(url, { cache: "no-store" });
@@ -15,9 +15,15 @@ export async function saveAsset(id: string, asset: AssetInput, revision?: number
   if (!response.ok) throw new Error(body.message ?? "자산을 저장하지 못했어요.");
   return body;
 }
-export async function saveAssetOrder(input: AssetOrderInput): Promise<Asset[]> {
+export function saveAssetOrder(input: AssetOrderInput): Promise<Asset[]> {
+  return patchAssets(input, "자산 순서를 저장하지 못했어요.");
+}
+export function saveAssetVisibility(input: AssetVisibilityInput): Promise<Asset[]> {
+  return patchAssets(input, "자산 숨김 설정을 저장하지 못했어요.");
+}
+async function patchAssets(input: AssetOrderInput | AssetVisibilityInput, message: string): Promise<Asset[]> {
   const response = await fetch(assetsKey, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
   const body = await response.json();
-  if (!response.ok) throw new Error(body.message ?? "자산 순서를 저장하지 못했어요.");
+  if (!response.ok) throw new Error(body.message ?? message);
   return body;
 }

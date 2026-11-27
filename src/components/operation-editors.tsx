@@ -1,5 +1,6 @@
 "use client";
 import { ChevronDown } from "lucide-react";
+import { availableForEntry } from "@/lib/entry-assets";
 import { useCurrencies } from "@/lib/use-currencies";
 import { FundingSource } from "./funding-source";
 import { TimeInput } from "./time-input";
@@ -57,12 +58,13 @@ export function AssetSelect({
         {book.assets
           .filter(
             (a) =>
+              availableForEntry(a, value) &&
               (!currency || a.currency === currency) &&
               (!kind || a.kind === kind),
           )
           .map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name} · {currencyInfo(a.currency).unit}
+            <option key={a.id} value={a.id} disabled={a.hidden}>
+              {a.name} · {currencyInfo(a.currency).unit}{a.hidden ? " · 숨김" : ""}
             </option>
           ))}
       </select>

@@ -1,11 +1,12 @@
 import { z } from "zod";
-import { assetInputSchema, assetOrderSchema } from "@/lib/asset";
+import { assetInputSchema, assetOrderSchema, assetVisibilitySchema } from "@/lib/asset";
 import { authenticatedRepository } from "@/lib/authenticated-repository";
 import { localJson, localFailure, requireLocal, readLocalBody } from "@/lib/local-api";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const createSchema = z.object({ id: z.string().uuid(), asset: assetInputSchema });
 const updateSchema = createSchema.extend({ revision: z.number().int().positive() });
+const patchSchema = z.union([assetOrderSchema, assetVisibilitySchema]);
 export async function GET(request: Request) {
   try { requireLocal(request); const expenseRepository = await authenticatedRepository(); return localJson(await expenseRepository.listAssets()); } catch (error) { return localFailure(error); }
 }
@@ -26,8 +27,9 @@ export async function PATCH(request: Request) {
   try {
     requireLocal(request);
     const repository = await authenticatedRepository();
-    const parsed = assetOrderSchema.safeParse(await readLocalBody(request));
+    const parsed = patchSchema.safeParse(await readLocalBody(request));
     if (!parsed.success) return localJson({ message: parsed.error.issues[0].message }, 400);
-    return localJson(await repository.reorderAssets(parsed.data));
+    const input = parsed.data;
+    return localJson("hidden" in input ? await repository.setAssetVisibility(input) : await repository.reorderAssets(input));
   } catch (error) { return localFailure(error); }
 }

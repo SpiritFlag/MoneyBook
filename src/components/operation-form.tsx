@@ -1,4 +1,5 @@
 "use client";
+import { operationWithAvailableAssets } from "@/lib/entry-assets";
 import { useCurrencies } from "@/lib/use-currencies";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -58,7 +59,7 @@ export function OperationForm({
   const currencyDefinitions = useCurrencies();
   const currencies = currencyDefinitions.options;
   const router = useRouter();
-  const [value, setValue] = useState<OperationInput>(() => {
+  const [draftValue, setValue] = useState<OperationInput>(() => {
     if (existing) return { ...structuredClone(existing), ...(kind === "cancel" ? { sourceRevision: book.expenses.find(e => e.id === existing.sourceId)?.revision } : {}) };
     const next = newOperation(kind, date);
     if (kind === "statement" && initialStatement) {
@@ -66,7 +67,7 @@ export function OperationForm({
       if (initialStatement.start) next.start = initialStatement.start;
       if (initialStatement.end) next.end = initialStatement.end;
     }
-    if (kind === "transit") { next.journey = [newTransitLeg("first")]; next.assetId = defaultTransitAsset(book.assets, book.operations); }
+    if (kind === "transit") { next.journey = [newTransitLeg("first")]; next.assetId = defaultTransitAsset(book.assets.filter(asset => !asset.hidden), book.operations); }
     if (["transfer", "transit", "toll"].includes(kind))
       next.rows = [newRow(date, "first")];
     if (["recovery", "insurance"].includes(kind))
@@ -93,6 +94,7 @@ export function OperationForm({
     }
     return next;
   });
+  const value = operationWithAvailableAssets(draftValue, book.assets, existing);
   const [dirty, setDirty] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
