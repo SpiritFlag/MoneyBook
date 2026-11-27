@@ -21,6 +21,7 @@ import {
 } from "@/lib/operations";
 
 import { assetLedger, signedMinor } from "@/lib/asset";
+import { statementPaymentSummary } from "@/lib/card-activity";
 import { toMinor } from "@/lib/expense";
 import { CardList } from "./card-list";
 import { TrashButton } from "./trash-button";
@@ -217,7 +218,7 @@ export function FinanceBook({
                     <p className="text-xs text-muted-foreground">
                       {operationLabels[o.kind]} · {o.date}{o.kind === "income" ? ` · ${incomeCategories[o.incomeCategory].label}${o.incomeCategory === "loan" ? " · 수입 제외" : ""}` : ""}
                       {o.kind === "statement"
-                        ? ` · ${o.payment ? "납부 완료" : o.verified ? "검증 완료 · 납부 대기" : "임시저장 · 대조 이어하기"}`
+                        ? ` · ${o.verified ? statementPaymentSummary(o, book).status : "임시저장 · 대조 이어하기"}`
                         : ""}
                     </p>
                     <p className="mt-2 break-words font-semibold">{o.title}</p>
@@ -312,6 +313,8 @@ export function RecordPage({
     );
   const postings = operationPostings(book.operations, book.assets);
   const related = postings.filter((p) => p.href === `/records/${id}`);
+  const billRows = op.kind === "statement" ? statementRows(op, book, op.id) : [];
+  const settlement = op.kind === "statement" ? statementPaymentSummary(op, book, billRows) : null;
   return (
     <>
       <header className="mb-6 flex flex-wrap justify-between gap-3">
@@ -465,22 +468,23 @@ export function RecordPage({
               </ul>
             </section>
           ) : null}
-          {op.kind === "statement" ? (
+          {settlement ? (
             <section>
               <h2 className="font-semibold">
                 {op.card} · {op.month} 청구
               </h2>
               <p className="mt-2 text-sm text-muted-foreground">
                 이용기간 {op.start} ~ {op.end} ·{" "}
-                {op.payment
-                  ? "실제 납부 완료"
-                  : op.verified
-                    ? "검증 완료 · 납부 대기"
-                    : "임시저장 · 대조 중"}
+                {settlement.status}
               </p>
+              {op.preWithdrawalCancelled?.length ? <dl className="mt-4 grid gap-3 rounded-xl bg-secondary/50 p-4 text-sm tabular-nums sm:grid-cols-3">
+                <div><dt className="text-muted-foreground">명세서 금액</dt><dd className="mt-1 font-semibold">{settlement.billedAmount === null ? "미입력" : formatMinor(settlement.billedAmount, "KRW")}</dd></div>
+                <div><dt className="text-muted-foreground">출금 전 매출취소</dt><dd className="mt-1 font-semibold">− {formatMinor(settlement.cancelledAmount, "KRW")}</dd></div>
+                <div><dt className="text-muted-foreground">{settlement.withdrawalLabel}</dt><dd className="mt-1 font-bold text-primary">{settlement.withdrawalAmount === null ? "미확정" : formatMinor(settlement.withdrawalAmount, "KRW")}</dd></div>
+              </dl> : null}
               {!op.verified ? <Button asChild variant="outline" className="mt-4"><Link href={`/records/${op.id}/edit`}>대조 이어하기</Link></Button> : null}
               <ul className="mt-4 space-y-2">
-                {statementRows(op, book, op.id)
+                {billRows
                   .filter(
                     (r) =>
                       op.selected.includes(r.id) || op.deferred.includes(r.id),
@@ -495,7 +499,7 @@ export function RecordPage({
                         {op.selected.includes(r.id) && statementDiscount(op, r.id) > 0 ? `− 청구할인 ${formatMinor(statementDiscount(op, r.id), "KRW")} = 청구 ${formatMinor((r.amount ?? 0) - statementDiscount(op, r.id), "KRW")} ` : ""}
                         ·{" "}
                         {op.selected.includes(r.id)
-                          ? "확인"
+                          ? op.preWithdrawalCancelled?.includes(r.id) ? "출금 전 매출취소" : "확인"
                           : "다음 청구로 이월"}
                       </Link>
                     </li>

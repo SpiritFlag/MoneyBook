@@ -2,7 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import type { Card } from "@/lib/card";
-import { cardActivity, cardStatements } from "@/lib/card-activity";
+import { cardActivity, cardStatements, statementPaymentSummary } from "@/lib/card-activity";
 import { parseDateQuery } from "@/lib/date";
 import type { BookData } from "@/lib/operations";
 import { useBook } from "@/lib/use-operations";
@@ -61,7 +61,7 @@ export function CardActivityView({ card, book, today }: { card: Card; book: Book
             <div className="max-w-full text-right tabular-nums"><p className="font-semibold">{formatMoney(row.amount, row.currency)}</p>{row.currency !== "KRW" && card.kind !== "debit" ? <p className="mt-1 text-xs text-primary">{row.krwAmount === null ? "원화 미확정" : `확정 원화 ${formatMinor(row.krwAmount, "KRW")}`}</p> : null}</div>
           </Link>
           <div className="mt-3 flex flex-wrap gap-2 text-xs">
-            {row.cancelled ? <span className="rounded-full bg-secondary px-3 py-1 text-muted-foreground">전액 취소 · 원승인 보존</span> : row.cancelledAmount ? <span className="rounded-full bg-secondary px-3 py-1 text-muted-foreground">부분 취소 {formatMinor(row.cancelledAmount, "KRW")} · 원승인 보존</span> : null}
+            {row.statement?.preWithdrawalCancelled?.includes(row.id) ? <span className="rounded-full bg-secondary px-3 py-1 text-muted-foreground">출금 전 매출취소</span> : row.cancelled ? <span className="rounded-full bg-secondary px-3 py-1 text-muted-foreground">전액 취소 · 원승인 보존</span> : row.cancelledAmount ? <span className="rounded-full bg-secondary px-3 py-1 text-muted-foreground">부분 취소 {formatMinor(row.cancelledAmount, "KRW")} · 원승인 보존</span> : null}
             {card.kind !== "debit" ? row.statement ? <Link className="rounded-full bg-secondary px-3 py-1 text-primary hover:underline" href={`/records/${row.statement.id}`}>{row.statement.month} · {row.statement.payment ? "납부 완료" : "명세서 검산 완료"}</Link>
               : row.draft ? <Link className="rounded-full bg-secondary px-3 py-1 text-primary hover:underline" href={`/records/${row.draft.id}/edit`}>{row.draft.month} · 임시저장 대조 중</Link>
                 : !row.cancelled ? <span className="rounded-full bg-secondary px-3 py-1 text-muted-foreground">명세서 대조 전</span> : null : null}
@@ -71,7 +71,7 @@ export function CardActivityView({ card, book, today }: { card: Card; book: Book
       {!invalid && !rows.length ? <p className="py-10 text-center text-sm text-muted-foreground">이 기간에 기록한 내역이 없어요. {hiddenAccount ? "조회 기간을 바꿔 보세요." : "기간을 바꾸거나 빠진 거래를 기록해 주세요."}</p> : null}
     </section>
     {card.kind !== "debit" && statements.length ? <section className="book-sheet mt-6 rounded-3xl bg-card p-5 sm:p-7">
-      <h2 className="font-semibold">이 카드의 명세서</h2><ul className="mt-4 space-y-2">{statements.map(op => <li key={op.id}><Link className="transaction-link flex flex-wrap justify-between gap-2 rounded-xl bg-background/70 p-4 text-sm text-primary" href={`/records/${op.id}${op.verified ? "" : "/edit"}`}><span>{op.month} · {op.title}</span><span>{op.payment ? "납부 완료" : op.verified ? "검산 완료 · 납부 대기" : "임시저장 · 대조 이어하기 →"}</span></Link></li>)}</ul>
+      <h2 className="font-semibold">이 카드의 명세서</h2><ul className="mt-4 space-y-2">{statements.map(op => <li key={op.id}><Link className="transaction-link flex flex-wrap justify-between gap-2 rounded-xl bg-background/70 p-4 text-sm text-primary" href={`/records/${op.id}${op.verified ? "" : "/edit"}`}><span>{op.month} · {op.title}</span><span>{op.verified ? statementPaymentSummary(op, book).status : "임시저장 · 대조 이어하기 →"}</span></Link></li>)}</ul>
     </section> : null}
   </>;
 }

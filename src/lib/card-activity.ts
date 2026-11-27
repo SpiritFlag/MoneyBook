@@ -1,6 +1,7 @@
 import type { Card } from "./card";
+import { signedMinor } from "./asset";
 import { toMinor, type Currency } from "./expense";
-import { cancelled, cancellationAmount, cardAmount, type BookData, type Operation } from "./operations";
+import { cancelled, cancellationAmount, cardAmount, statementCancellationTotal, statementRows, statementWithdrawalAmount, type BookData, type Operation } from "./operations";
 
 export type CardActivity = {
   id: string;
@@ -21,6 +22,23 @@ export type CardActivity = {
 export function cardStatements(card: Card, book: BookData) {
   return book.operations.filter(op => op.kind === "statement" && op.card === card.name)
     .sort((a, b) => b.month.localeCompare(a.month) || b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function statementPaymentSummary(
+  statement: Operation,
+  book: BookData,
+  rows = statement.preWithdrawalCancelled?.length ? statementRows(statement, book, statement.id) : [],
+) {
+  const billedAmount = signedMinor(statement.amount, "KRW");
+  const cancelledAmount = statementCancellationTotal(statement, rows);
+  const withdrawalAmount = statement.payment ? toMinor(statement.payment.amount, "KRW") : statementWithdrawalAmount(statement, rows);
+  const withdrawalLabel = withdrawalAmount !== null && withdrawalAmount < 0 ? "차감 후 잔액" : statement.payment ? "실제 출금액" : "출금 예정액";
+  let status = "임시저장 · 대조 중";
+  if (statement.payment) status = "납부 완료";
+  else if (statement.verified) {
+    status = withdrawalAmount !== null && withdrawalAmount <= 0 ? "검산 완료 · 출금 없음" : "검산 완료 · 납부 대기";
+  }
+  return { status, billedAmount, cancelledAmount, withdrawalAmount, withdrawalLabel };
 }
 
 // Approval dates and full payment amounts are independent of usage dates and personal shares.

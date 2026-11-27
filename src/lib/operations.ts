@@ -115,6 +115,7 @@ export const operationInputSchema = z.object({
   selected: z.array(text).max(500),
   deferred: z.array(text).max(500),
   billingDiscounts: z.array(z.object({ rowId: text.min(1), amount })).max(500).optional(),
+  preWithdrawalCancelled: z.array(text.min(1)).max(500).optional(),
   fee: amount,
   feeChecked: z.boolean(),
   verified: z.boolean(),
@@ -183,7 +184,7 @@ export function newOperation(
     date,
     time: null,
     currency: "KRW",
-    amount: "0",
+    amount: kind === "statement" ? "" : "0",
     assetId: "",
     sourceId: "",
     parentId: "",
@@ -223,11 +224,17 @@ export function newRow(date: string, id: string): OperationRow {
     route: "",
   };
 }
+function cancelledOnStatement(id: string, ops: readonly Operation[]) {
+  return ops.some(o => o.kind === "statement" && o.verified && o.preWithdrawalCancelled?.includes(id));
+}
 export function cancelled(id: string, ops: readonly Operation[]) {
-  return ops.some((o) => o.kind === "cancel" && o.sourceId === id && o.cancelScope !== "partial");
+  return cancelledOnStatement(id, ops) || ops.some((o) => o.kind === "cancel" && o.sourceId === id && o.cancelScope !== "partial");
 }
 // Records without a scope are legacy full cancellations, including zero-amount exclusions.
 export function cancellationAmount(e: Expense, ops: readonly Operation[], route?: OperationInput["cancelRoute"]) {
+  // A billed sale stays on its issued statement. Only the unfiltered consumption
+  // calculation treats it as fully cancelled; the original bill still includes it.
+  if (!route && cancelledOnStatement(e.id, ops)) return cardAmount(e) ?? 0;
   const cancellations = ops.filter(o => o.kind === "cancel" && o.sourceId === e.id && (!route || o.cancelRoute === route));
   if (cancellations.some(o => o.cancelScope === undefined)) return cardAmount(e) ?? 0;
   return cancellations.reduce((sum, o) => sum + (toMinor(o.amount, "KRW") ?? 0), 0);
@@ -341,14 +348,16 @@ export function statementRows(
             c.cancelRoute === "exclude" && c.cancelScope !== "partial",
         ),
     )
-    .map((e) => ({
-      id: e.id,
-      title: e.title,
-      date: e.paymentDate,
-      amount: cardAmount(e) === null ? null : cardAmount(e)! - cancellationAmount(e, book.operations, "exclude"),
-      href: `/transactions/${e.id}`,
-      carried: e.paymentDate < input.start,
-    }));
+    .map(e => {
+      const approved = cardAmount(e);
+      const amount = approved === null ? null : approved - cancellationAmount(e, book.operations, "exclude");
+      return {
+        id: e.id, title: e.title, date: e.paymentDate, amount, href: `/transactions/${e.id}`,
+        carried: e.paymentDate < input.start,
+        canCancelBeforeWithdrawal: amount !== null && amount > 0 &&
+          !book.operations.some(o => o.kind === "cancel" && o.sourceId === e.id && o.cancelRoute !== "exclude"),
+      };
+    });
   const slips = book.operations
     .filter(
       (o) =>
@@ -365,11 +374,15 @@ export function statementRows(
       amount: -(toMinor(o.amount, "KRW") ?? 0),
       href: `/records/${o.id}`,
       carried: false,
+      canCancelBeforeWithdrawal: false,
     }));
   const topups = book.operations.filter(o => o.kind === "transfer").flatMap(o => o.rows
     .filter(r => r.cardId && book.cards?.find(c => c.id === r.cardId)?.name === input.card && r.date <= input.end)
-    .map(r => ({ id: `transfer:${o.id}/${r.id}`, title: `${o.title} · ${r.name || "카드 충전"}`, date: r.date,
-      amount: toMinor(r.amount, "KRW"), href: `/records/${o.id}`, carried: r.date < input.start })));
+    .map(r => {
+      const amount = toMinor(r.amount, "KRW");
+      return { id: `transfer:${o.id}/${r.id}`, title: `${o.title} · ${r.name || "카드 충전"}`, date: r.date,
+        amount, href: `/records/${o.id}`, carried: r.date < input.start, canCancelBeforeWithdrawal: amount !== null && amount > 0 };
+    }));
   return [...entries, ...slips, ...topups]
     .filter((r) => !claimed.has(r.id))
     .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
@@ -380,6 +393,14 @@ export function statementDiscount(input: OperationInput, rowId: string) {
 export function statementTotal(input: OperationInput, rows: ReturnType<typeof statementRows>) {
   return rows.filter(row => input.selected.includes(row.id))
     .reduce((sum, row) => sum + (row.amount ?? 0) - statementDiscount(input, row.id), toMinor(input.fee, "KRW") ?? 0);
+}
+export function statementCancellationTotal(input: OperationInput, rows: ReturnType<typeof statementRows>) {
+  return rows.filter(row => row.canCancelBeforeWithdrawal && input.selected.includes(row.id) && input.preWithdrawalCancelled?.includes(row.id))
+    .reduce((sum, row) => sum + (row.amount ?? 0) - statementDiscount(input, row.id), 0);
+}
+export function statementWithdrawalAmount(input: OperationInput, rows: ReturnType<typeof statementRows>) {
+  const billed = signedMinor(input.amount, "KRW");
+  return billed === null ? null : billed - statementCancellationTotal(input, rows);
 }
 export type Posting = {
   id: string;
@@ -590,6 +611,7 @@ export function validateOperations(book: BookData, verifyingId?: string) {
       fail("고정 평가 환율을 확인해 주세요.");
   }
   for (const op of book.operations) {
+    if (op.kind !== "statement" && op.preWithdrawalCancelled?.length) fail("출금 전 매출취소는 카드 명세서에만 기록할 수 있어요.");
     if (op.recoverySurplusAsIncome && op.kind !== "recovery") fail("정산 차액의 기타 수입 처리는 분담금 회수에만 사용할 수 있어요.");
     if (new Set(op.rows.map((r) => r.id)).size !== op.rows.length)
       fail("행 ID가 중복되었어요.");
@@ -732,7 +754,10 @@ export function validateOperations(book: BookData, verifyingId?: string) {
       const e = expense(op.sourceId);
       if (e.paymentKind !== "card")
         fail("카드 승인 거래에서 취소를 시작해 주세요.");
-      const others = book.operations.filter(o => o.id !== op.id);
+      // Earlier pre-bill partial exclusions may coexist with the cancellation
+      // of the remaining billed sale. Validate those exclusions against the original approval.
+      const others = book.operations.filter(o => o.id !== op.id && !(op.cancelRoute === "exclude" && o.kind === "statement"));
+      if (op.cancelRoute !== "exclude" && cancelledOnStatement(e.id, others)) fail("명세서에서 이미 출금 전 매출취소를 반영한 승인이에요.");
       if (op.cancelScope !== "partial" && cancelled(e.id, others)) fail("이미 전액 취소가 연결되어 있어요.");
       const remaining = remainingCardAmount(e, others);
       const unpricedDeletion = op.cancelScope === "full" && op.cancelRoute === "exclude" && (remaining === null || remaining === 0);
@@ -805,6 +830,16 @@ export function validateOperations(book: BookData, verifyingId?: string) {
       const discounts = op.billingDiscounts ?? [];
       if (new Set(discounts.map(d => d.rowId)).size !== discounts.length)
         fail("같은 항목의 청구할인이 중복되었어요.");
+      const cancellations = op.preWithdrawalCancelled ?? [];
+      if (new Set(cancellations).size !== cancellations.length)
+        fail("같은 항목의 출금 전 매출취소가 중복되었어요.");
+      for (const rowId of cancellations) {
+        if (!op.selected.includes(rowId) || op.deferred.includes(rowId))
+          fail("출금 전 매출취소는 이번 명세서에서 체크한 승인에만 표시해 주세요.");
+        // Other records may claim or change a draft's candidates. Its owner can clear stale rows when reopening.
+        if ((op.verified || op.id === verifyingId) && !rows.find(row => row.id === rowId)?.canCancelBeforeWithdrawal)
+          fail("출금 전 매출취소는 원화가 확정된 승인에만 표시할 수 있어요. 다른 취소 처리도 확인해 주세요.");
+      }
       for (const discount of discounts) {
         const value = money(discount.amount, "KRW");
         // Drafts can outlive their candidates. Only checked rows affect a verified bill.
@@ -829,12 +864,13 @@ export function validateOperations(book: BookData, verifyingId?: string) {
       }
       if (op.payment) {
         asset(op.payment.assetId, "KRW");
+        const expected = statementWithdrawalAmount(op, rows);
         if (
           !op.verified ||
-          total! < 0 ||
-          money(op.payment.amount, "KRW") !== total
+          expected === null || expected < 0 ||
+          money(op.payment.amount, "KRW") !== expected
         )
-          fail("검산 완료 후 명세서 총액과 같은 실제 납부액을 연결해 주세요.");
+          fail("검산 완료 후 명세서 총액에서 출금 전 매출취소를 뺀 금액과 같은 실제 납부액을 연결해 주세요.");
       }
     }
     if (op.kind === "template" && !op.template)

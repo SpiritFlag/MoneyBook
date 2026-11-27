@@ -202,6 +202,10 @@ export function createBookRepository(storage: BookStorage) {
       const index = book.operations.findIndex((o) => o.id === id);
       const previous = book.operations[index];
       if (revision !== null && !previous) throw new RepositoryError("기록을 찾을 수 없어요.", 404);
+      // Older editors omit this field. Only an explicit list may change saved cancellations.
+      if (revision !== null && previous?.kind === "statement" && previous.preWithdrawalCancelled?.length && input.preWithdrawalCancelled === undefined) {
+        input = { ...input, preWithdrawalCancelled: previous.preWithdrawalCancelled };
+      }
       if (previous && revision === null) {
         if (JSON.stringify(operationInputSchema.parse(previous)) === JSON.stringify(input)) return book.operations;
         throw new RepositoryError("이미 저장된 기록이에요. 목록에서 다시 열어 주세요.", 409);
@@ -210,6 +214,7 @@ export function createBookRepository(storage: BookStorage) {
       if (previous && previous.kind !== input.kind) throw new RepositoryError("기록 종류는 수정할 수 없어요.", 400);
       if (previous?.parentId || input.parentId) throw new RepositoryError("결제와 연결한 충전은 원래 지출의 수정 화면에서 함께 수정해 주세요.", 400);
       if (input.kind === "cancel" && input.sourceRevision !== undefined && book.expenses.find(e => e.id === input.sourceId)?.revision !== input.sourceRevision) throw new RepositoryError("원지출이 변경됐어요. 최신 거래에서 취소를 다시 입력해 주세요.", 409);
+      if (input.kind === "cancel" && book.operations.some(o => o.kind === "statement" && o.verified && o.preWithdrawalCancelled?.includes(input.sourceId))) throw new RepositoryError("명세서에서 이미 출금 전 매출취소를 반영한 승인이에요.", 400);
       if (input.kind === "cancel" && input.cancelRoute === "exclude" && book.operations.some(o => o.kind === "statement" && o.verified && o.payment && o.selected.includes(input.sourceId))) throw new RepositoryError("이미 납부한 승인은 납부 후 처리 방식을 선택해 주세요.", 400);
       if (previous?.kind === "cancel" && (previous.sourceId !== input.sourceId || previous.cancelRoute !== input.cancelRoute || previous.cancelScope !== input.cancelScope)) throw new RepositoryError("취소 수정 시 원거래·처리 방식·전액/부분 구분은 바꿀 수 없어요.", 400);
       const now = new Date().toISOString();
@@ -222,6 +227,7 @@ export function createBookRepository(storage: BookStorage) {
             statement.selected = statement.selected.filter(id => id !== input.sourceId);
             statement.deferred = statement.deferred.filter(id => id !== input.sourceId);
             statement.billingDiscounts = statement.billingDiscounts?.filter(d => d.rowId !== input.sourceId);
+            statement.preWithdrawalCancelled = statement.preWithdrawalCancelled?.filter(rowId => rowId !== input.sourceId);
           }
           if (statement.verified) statement.amount = String(statementTotal(statement, statementRows(statement, book, statement.id)));
           statement.revision++; statement.updatedAt = now;

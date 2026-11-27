@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardActivity } from "./card-activity";
+import { cardActivity, statementPaymentSummary } from "./card-activity";
 import type { Card } from "./card";
 import { newExpense, type Expense } from "./expense";
 import { newOperation, newRow, statementRows, type BookData, type Operation, type OperationInput } from "./operations";
@@ -76,4 +76,35 @@ test("해외 승인 원통화와 확정 원화액을 구분하고 빈 카드는 
   assert.equal(row.amount, "10");
   assert.equal(row.krwAmount, 14000);
   assert.deepEqual(cardActivity({ ...credit, name: "빈 카드" }, data), []);
+});
+
+test("카드 요약은 명세서 원금과 취소 차감 후 출금을 구분하고 전액 차감 시 납부 대기를 끝낸다", () => {
+  const sale = expense("purchase");
+  const bill = operation("bill", "statement", {
+    card: credit.name, start: date, end: date, amount: "9000", verified: true, selected: [sale.id],
+    billingDiscounts: [{ rowId: sale.id, amount: "1000" }], preWithdrawalCancelled: [sale.id],
+  });
+  const data = book([sale], [bill]);
+  const activity = cardActivity(credit, data)[0];
+  assert.equal(activity.cancelled, true);
+  assert.equal(activity.amount, "10000");
+  assert.deepEqual(statementPaymentSummary(bill, data), {
+    status: "검산 완료 · 출금 없음", billedAmount: 9000, cancelledAmount: 9000, withdrawalAmount: 0, withdrawalLabel: "출금 예정액",
+  });
+  const withFee = { ...bill, fee: "2000", feeChecked: true, amount: "11000" };
+  assert.equal(statementPaymentSummary(withFee, data).status, "검산 완료 · 납부 대기");
+  const paid = { ...withFee, payment: { assetId: "bank", amount: "2000", date, time: null } };
+  assert.deepEqual(statementPaymentSummary(paid, data), {
+    status: "납부 완료", billedAmount: 11000, cancelledAmount: 9000, withdrawalAmount: 2000, withdrawalLabel: "실제 출금액",
+  });
+  assert.equal(statementPaymentSummary({ ...bill, verified: false }, data).status, "임시저장 · 대조 중");
+});
+
+test("취소 체크가 없는 기존 명세서도 검산된 총액이 0원이나 음수면 출금 없이 마친다", () => {
+  for (const amount of ["0", "-1000"]) {
+    const bill = operation("bill", "statement", { amount, verified: true });
+    const data = book([], [bill]);
+    assert.equal(statementPaymentSummary(bill, data).status, "검산 완료 · 출금 없음");
+    assert.equal(statementPaymentSummary({ ...bill, verified: false }, data).status, "임시저장 · 대조 중");
+  }
 });

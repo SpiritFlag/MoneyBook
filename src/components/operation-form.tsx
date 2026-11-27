@@ -25,6 +25,7 @@ import {
   operationLabels,
   operationInputSchema,
   remainingCardAmount,
+  cancelled,
   type OperationKind,
   type OperationInput,
   type Operation,
@@ -109,6 +110,15 @@ export function OperationForm({
   const editor = { value, change, book, id: existing?.id };
   const cancelExpense = book.expenses.find(e => e.id === value.sourceId);
   const cancelRemaining = cancelExpense ? remainingCardAmount(cancelExpense, book.operations.filter(o => o.id !== existing?.id)) : null;
+  const unpaidStatement = kind === "cancel" && !existing && book.operations.find(op =>
+    op.kind === "statement" && !op.payment && op.selected.includes(value.sourceId),
+  );
+  if (kind === "cancel" && !existing && cancelExpense && cancelled(cancelExpense.id, book.operations)) {
+    return <p className="rounded-xl bg-secondary/50 p-4 text-sm">
+      {cancelExpense.title} 매출은 이미 전액 취소됐어요.{" "}
+      <Link className="font-medium text-primary underline" href={`/transactions/${cancelExpense.id}`}>원거래 보기</Link>
+    </p>;
+  }
   return (
     <>
       <header className="mb-7">
@@ -272,7 +282,7 @@ export function OperationForm({
                   >
                     <option value="">원거래 선택</option>
                     {book.expenses
-                      .filter((e) => e.paymentKind === "card")
+                      .filter(e => e.paymentKind === "card" && (existing?.sourceId === e.id || !cancelled(e.id, book.operations)))
                       .map((e) => (
                         <option key={e.id} value={e.id}>
                           {e.title} · {e.paymentMethod}
@@ -304,7 +314,7 @@ export function OperationForm({
                     }
                   >
                     <option value="exclude">
-                      대금 출금 전 · 해당 명세서 조정
+                      대금 출금 전 · 명세서 청구에서 제외
                     </option>
                     <option value="credit">
                       납부 후 · 다음 명세서에서 차감
@@ -327,8 +337,14 @@ export function OperationForm({
                 {value.cancelRoute === "refund" ? (
                   <PaymentEditor {...editor} />
                 ) : null}
+                {unpaidStatement && value.cancelRoute === "exclude" && (
+                  <p className="rounded-xl bg-secondary/50 p-3 text-sm">
+                    발행된 명세서에 남아 있는 매출이 출금 전에 전액 취소됐나요?{" "}
+                    <Link className="font-medium text-primary underline" href={`/records/${unpaidStatement.id}/edit`}>명세서에서 매출취소 체크하기</Link>
+                  </p>
+                )}
                 <p className="text-xs leading-6 text-muted-foreground">
-                  대금 출금 전 전액 취소는 지출을 삭제해요. 부분 취소와 출금 후 취소는 원래 날짜의 소비에서 차감해요. 출금 후에는 기존 납부를 유지하고 지정한 다음 명세서에 취소매출을 반영해요. 충전·이동 내역은 별도로 유지돼요.
+                  명세서 청구에서 전액 제외하면 원지출을 삭제해요. 부분 취소와 출금 후 취소는 원래 날짜의 소비에서 차감해요. 출금 후에는 실제 처리에 맞춰 다음 명세서 차감이나 계좌 환급을 선택해 주세요.
                 </p>
               </div>
             ) : null}

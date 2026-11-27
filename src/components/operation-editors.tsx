@@ -17,6 +17,8 @@ import {
   statementRows,
   statementDiscount,
   statementTotal,
+  statementCancellationTotal,
+  statementWithdrawalAmount,
   sharedRemaining,
   tollPaymentTargets,
   insuranceRecovered,
@@ -575,7 +577,7 @@ export function AllocationEditor({ value, change, book, id }: EditorProps) {
     </div>
   );
 }
-export function PaymentEditor({ value, change, book }: EditorProps) {
+export function PaymentEditor({ value, change, book, defaultAmount = value.amount }: EditorProps & { defaultAmount?: string }) {
   return (
     <div className="space-y-4">
       <label className="flex items-center gap-2 text-sm">
@@ -590,7 +592,7 @@ export function PaymentEditor({ value, change, book }: EditorProps) {
                     assetId: "",
                     date: value.date,
                     time: null,
-                    amount: value.amount,
+                    amount: defaultAmount,
                   }
                 : null,
             })
@@ -613,7 +615,7 @@ export function PaymentEditor({ value, change, book }: EditorProps) {
             kind="account"
           />
           <MoneyField
-            label="실제 입출금액 · 원"
+            label={value.kind === "statement" ? "실제 출금액 · 원" : "실제 입출금액 · 원"}
             value={value.payment.amount}
             onChange={(amount) =>
               change({ ...value, payment: { ...value.payment!, amount } })
@@ -640,6 +642,11 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
   const rowIds = new Set(rows.filter(row => row.amount !== null).map(row => row.id));
   const unavailable = value.selected.filter(rowId => !rowIds.has(rowId));
   const sum = statementTotal(value, rows);
+  const statementAmount = signedMinor(value.amount, "KRW");
+  const cancellations = value.preWithdrawalCancelled ?? [];
+  const cancellationTotal = statementCancellationTotal(value, rows);
+  const withdrawalAmount = statementWithdrawalAmount(value, rows);
+  const actualAmount = value.payment && toMinor(value.payment.amount, "KRW");
   const cards = [
     ...new Set(
       [...(book.cards ?? []).filter(c => c.kind !== "debit").map(c => c.name), ...book.expenses
@@ -661,6 +668,7 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                 selected: [],
                 deferred: [],
                 billingDiscounts: [],
+                preWithdrawalCancelled: [],
                 verified: false,
                 payment: null,
               })
@@ -727,12 +735,14 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
           다른 명세서에서 확인했거나 이용기간·카드가 바뀐 항목 {unavailable.length}건이 있어요.
           <Button type="button" variant="outline" className="ml-2" onClick={() => change({ ...value,
             selected: value.selected.filter(rowId => rowIds.has(rowId)),
+            preWithdrawalCancelled: cancellations.filter(rowId => rowIds.has(rowId)),
             billingDiscounts: value.billingDiscounts?.filter(d => rowIds.has(d.rowId)), verified: false,
           })}>대조 대상에서 제거</Button>
         </div> : null}
         {rows.map(row => {
           const deferred = value.deferred.includes(row.id);
           const discount = statementDiscount(value, row.id);
+          const cancelled = cancellations.includes(row.id);
           return (
             <div
               key={row.id}
@@ -751,6 +761,7 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                         ? [...value.selected, row.id]
                         : value.selected.filter((id) => id !== row.id),
                       deferred: value.deferred.filter((id) => id !== row.id),
+                      preWithdrawalCancelled: cancellations.filter(id => id !== row.id),
                       verified: false,
                     })
                   }
@@ -758,11 +769,12 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                 <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1 @2xl:grid @2xl:grid-cols-[minmax(0,1fr)_8rem_minmax(12rem,0.85fr)] @2xl:items-center">
                   <span className="w-full min-w-0 pr-16 @2xl:w-auto @2xl:pr-0">
                     <strong className="block text-xl leading-snug [overflow-wrap:anywhere]">{row.title}</strong>
-                    {(row.carried || deferred || discount > 0) && (
+                    {(row.carried || deferred || discount > 0 || cancelled) && (
                       <span className="flex flex-wrap gap-x-3 text-sm text-muted-foreground">
                         {row.carried && <span>이전 청구 미확인</span>}
                         {deferred && <span>이번 청구 이월</span>}
                         {discount > 0 && <span>할인 입력 {formatMinor(discount, "KRW")}</span>}
+                        {cancelled && <span className="font-semibold text-primary">출금 전 매출취소</span>}
                       </span>
                     )}
                   </span>
@@ -796,6 +808,24 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                     </label>
                     <p className="text-muted-foreground tabular-nums">청구 {formatMinor(row.amount - discount, "KRW")}</p>
                   </div> : null}
+                  {(row.canCancelBeforeWithdrawal || cancelled) && (
+                    <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 font-medium">
+                      <input type="checkbox" className="size-4 accent-primary"
+                        aria-label={`${row.title} 출금 전 매출취소`}
+                        checked={cancelled}
+                        onChange={event => {
+                          const checked = event.target.checked;
+                          change({ ...value,
+                            selected: checked && !value.selected.includes(row.id) ? [...value.selected, row.id] : value.selected,
+                            deferred: value.deferred.filter(id => id !== row.id),
+                            preWithdrawalCancelled: checked ? [...cancellations, row.id] : cancellations.filter(id => id !== row.id),
+                            verified: false,
+                          });
+                        }}
+                      />
+                      출금 전 매출취소
+                    </label>
+                  )}
                   <div className="ml-auto flex flex-wrap items-center gap-2">
                     <a className="font-medium text-primary underline-offset-2 hover:underline" href={row.href}>원거래 보기</a>
                     <Button
@@ -809,6 +839,7 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                             ? value.deferred.filter((id) => id !== row.id)
                             : [...value.deferred, row.id],
                           selected: value.selected.filter((id) => id !== row.id),
+                          preWithdrawalCancelled: cancellations.filter(id => id !== row.id),
                           verified: false,
                         })
                       }
@@ -824,10 +855,18 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
           );
         })}
       </div>
-      <p className="rounded-xl bg-secondary/50 p-4 text-sm">
-        체크한 항목 − 청구할인 + 연회비 {formatMinor(sum, "KRW")} · 명세서 차이{" "}
-        {signedMinor(value.amount, "KRW") === null ? "청구 총액 입력 후 확인" : formatMinor(signedMinor(value.amount, "KRW")! - sum, "KRW")}
-      </p>
+      <div className="space-y-2 rounded-xl bg-secondary/50 p-4 text-sm tabular-nums" aria-live="polite">
+        <p>체크한 항목 − 청구할인 + 연회비 {formatMinor(sum, "KRW")} · 명세서 차이{" "}
+          {statementAmount === null ? "청구 총액 입력 후 확인" : formatMinor(statementAmount - sum, "KRW")}
+        </p>
+        {statementAmount !== null && withdrawalAmount !== null && (
+          <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <span>명세서 {formatMinor(statementAmount, "KRW")}</span>
+            <span>− 출금 전 매출취소 {formatMinor(cancellationTotal, "KRW")}</span>
+            <strong className="text-base">= {withdrawalAmount < 0 ? "차감 후 잔액" : "출금 예정액"} {formatMinor(withdrawalAmount, "KRW")}</strong>
+          </p>
+        )}
+      </div>
       <label className="flex items-center gap-3 text-sm font-medium">
         <input
           type="checkbox"
@@ -836,11 +875,20 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
         />
         개별 대조와 총액 일치를 확인하고 검산 완료
       </label>
-      <PaymentEditor value={value} change={change} book={book} />
+      {(value.payment || (withdrawalAmount !== null && withdrawalAmount > 0)) && (
+        <PaymentEditor value={value} change={change} book={book} defaultAmount={withdrawalAmount === null ? "" : String(withdrawalAmount)} />
+      )}
+      {withdrawalAmount !== null && withdrawalAmount <= 0 && (
+        <p className="text-sm font-medium">출금할 금액이 없어요. 실제 출금 연결 없이 검산을 완료할 수 있어요.</p>
+      )}
+      {value.payment && actualAmount !== null && withdrawalAmount !== null && (
+        <p aria-live="polite" className="text-sm font-medium tabular-nums">
+          실제 출금액과 예정액 차이 {formatMinor(actualAmount - withdrawalAmount, "KRW")}
+        </p>
+      )}
       <p className="text-xs leading-6 text-muted-foreground">
-        청구할인은 체크한 항목의 청구액에만 반영하고 원래 승인금액은 보존해요.{" "}
-        검산만으로 출금하지 않아요. 실제 납부를 연결하면 계좌에서 출금하고
-        연회비만 납부일의 신규 정기지출로 반영해요.
+        출금 전 매출취소를 체크하면 명세서에는 해당 매출이 남고, 청구할인을 적용한 금액만큼 출금 예정액이 줄어요.{" "}
+        실제 납부를 연결하면 계좌에 출금을 기록하고 연회비는 납부일의 신규 정기지출로 반영해요.
       </p>
     </div>
   );

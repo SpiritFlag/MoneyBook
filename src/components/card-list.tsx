@@ -1,22 +1,21 @@
 import Link from "next/link";
-import { signedMinor } from "@/lib/asset";
 import type { Card } from "@/lib/card";
-import { cardActivity, cardStatements } from "@/lib/card-activity";
+import { cardActivity, cardStatements, statementPaymentSummary } from "@/lib/card-activity";
 import { formatMinor } from "@/lib/expense";
 import type { BookData, Operation } from "@/lib/operations";
 
-function StatementSummary({ statement }: { statement?: Operation }) {
+function StatementSummary({ statement, book }: { statement?: Operation; book: BookData }) {
   if (!statement) return <p className="mt-3 text-sm text-muted-foreground">아직 기록한 명세서가 없어요.</p>;
 
-  const amount = signedMinor(statement.amount, "KRW");
-  const status = statement.payment ? "납부 완료" : statement.verified ? "검산 완료 · 납부 대기" : "임시저장 · 대조 중";
+  const { status, billedAmount, withdrawalAmount, withdrawalLabel } = statementPaymentSummary(statement, book);
   return <Link href={`/records/${statement.id}${statement.verified ? "" : "/edit"}`}
     className="transaction-link mt-3 block rounded-xl bg-card px-4 py-3">
     <span className="text-xs text-muted-foreground">{statement.month} 명세서</span>
     <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-      <span className="text-lg font-semibold tabular-nums">{amount === null ? "청구 총액 미입력" : formatMinor(amount, "KRW")}</span>
+      <span className="text-lg font-semibold tabular-nums">{billedAmount === null ? "청구 총액 미입력" : formatMinor(billedAmount, "KRW")}</span>
       <span className="text-sm text-primary">{status}</span>
     </div>
+    {statement.preWithdrawalCancelled?.length && withdrawalAmount !== null ? <p className="mt-2 text-sm tabular-nums">{withdrawalLabel} {formatMinor(withdrawalAmount, "KRW")}</p> : null}
   </Link>;
 }
 
@@ -32,7 +31,7 @@ function CardRow({ card, book }: { card: Card; book: BookData }) {
         <p className="text-xs text-muted-foreground">출금 계좌</p>
         {account ? <Link className="mt-1 inline-block break-words font-semibold text-primary hover:underline" href={`/assets/${account.id}`}>{account.name} 원장 →</Link>
           : <p className="mt-1 text-sm">출금 계좌 확인 필요</p>}
-      </div> : <StatementSummary statement={cardStatements(card, book)[0]} />}
+      </div> : <StatementSummary statement={cardStatements(card, book)[0]} book={book} />}
       <Link href={`/cards/${card.id}`} aria-label={`${card.name} ${activityLabel}내역 보기`}
         className="mt-4 inline-block text-sm font-medium text-primary hover:underline">{activityLabel} 내역 {cardActivity(card, book).length}건 →</Link>
     </div>
