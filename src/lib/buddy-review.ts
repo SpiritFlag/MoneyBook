@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { RepositoryError, type Book } from "./expense-repository";
 import { monthAmount } from "./expense";
-import { consumptionRecords } from "./operations";
+import { consumptionRecords, statementReferencesExpense } from "./operations";
 
 export const buddyMonthSchema = z.string().regex(/^(19\d{2}|[2-9]\d{3})-(0[1-9]|1[0-2])$/);
 export const buddyReadSchema = z.strictObject({ month: buddyMonthSchema, offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(100).default(25) });
@@ -37,7 +37,7 @@ export function buddyBasis(book: Book, month: string) {
   const originals = new Map(book.expenses.map(e => [e.id, e]));
   const expenses = consumptionRecords(book.expenses, book.operations).map(item => ({
     id: item.id, expense: originals.get(item.id) ?? item, amountKrw: monthAmount(item, month),
-    linkedOperations: book.operations.filter(o => item.id === `operation:${o.id}` || o.sourceId === item.id || o.parentId === item.id || o.allocations.some(a => a.targetId === item.id) || o.selected.includes(item.id) || o.deferred.includes(item.id)).sort((a, b) => a.id.localeCompare(b.id)),
+    linkedOperations: book.operations.filter(o => item.id === `operation:${o.id}` || o.sourceId === item.id || o.parentId === item.id || o.allocations.some(a => a.targetId === item.id) || statementReferencesExpense(o, item.id)).sort((a, b) => a.id.localeCompare(b.id)),
   })).filter(e => e.amountKrw !== undefined).sort((a, b) => a.expense.useDate.localeCompare(b.expense.useDate) || (a.expense.useTime ?? "").localeCompare(b.expense.useTime ?? "") || a.id.localeCompare(b.id));
   return { expenses, basisFingerprint: hash({ month, basis: "monthly_consumption_v1", expenses }) };
 }

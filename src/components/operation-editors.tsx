@@ -639,8 +639,18 @@ export function PaymentEditor({ value, change, book, defaultAmount = value.amoun
 export function StatementEditor({ value, change, book, id }: EditorProps) {
   const { formatMinor } = useCurrencies();
   const rows = statementRows(value, book, id);
-  const rowIds = new Set(rows.filter(row => row.amount !== null).map(row => row.id));
-  const unavailable = value.selected.filter(rowId => !rowIds.has(rowId));
+  const rowIds = new Set(rows.map(row => row.id));
+  const saved = book.operations.find(op => op.id === id && op.verified && op.card === value.card && op.month === value.month);
+  for (const rowId of saved?.deferred ?? []) rowIds.add(rowId);
+  const referenced = new Set([
+    ...value.selected, ...value.deferred, ...(value.preWithdrawalCancelled ?? []),
+    ...(value.billingDiscounts ?? []).map(d => d.rowId),
+    ...(value.installmentAmounts ?? []).map(a => a.rowId),
+  ]);
+  const unavailable = new Set([...referenced].filter(rowId => !rowIds.has(rowId)));
+  for (const row of rows) {
+    if (row.amount === null && row.suggestedAmount == null && value.selected.includes(row.id)) unavailable.add(row.id);
+  }
   const sum = statementTotal(value, rows);
   const statementAmount = signedMinor(value.amount, "KRW");
   const cancellations = value.preWithdrawalCancelled ?? [];
@@ -668,6 +678,7 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                 selected: [],
                 deferred: [],
                 billingDiscounts: [],
+                installmentAmounts: [],
                 preWithdrawalCancelled: [],
                 verified: false,
                 payment: null,
@@ -731,18 +742,23 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
         </label>
       </div>
       <div className="@container space-y-3">
-        {unavailable.length ? <div className="rounded-xl bg-secondary/50 p-4 text-sm" role="status">
-          다른 명세서에서 확인했거나 이용기간·카드가 바뀐 항목 {unavailable.length}건이 있어요.
+        {unavailable.size ? <div className="rounded-xl bg-secondary/50 p-4 text-sm" role="status">
+          현재 명세서에서 대조할 수 없는 항목 {unavailable.size}건이 있어요.
           <Button type="button" variant="outline" className="ml-2" onClick={() => change({ ...value,
-            selected: value.selected.filter(rowId => rowIds.has(rowId)),
-            preWithdrawalCancelled: cancellations.filter(rowId => rowIds.has(rowId)),
-            billingDiscounts: value.billingDiscounts?.filter(d => rowIds.has(d.rowId)), verified: false,
+            selected: value.selected.filter(rowId => !unavailable.has(rowId)),
+            deferred: value.deferred.filter(rowId => !unavailable.has(rowId)),
+            preWithdrawalCancelled: cancellations.filter(rowId => !unavailable.has(rowId)),
+            billingDiscounts: value.billingDiscounts?.filter(d => !unavailable.has(d.rowId)),
+            installmentAmounts: value.installmentAmounts?.filter(a => !unavailable.has(a.rowId)), verified: false,
           })}>대조 대상에서 제거</Button>
         </div> : null}
         {rows.map(row => {
           const deferred = value.deferred.includes(row.id);
           const discount = statementDiscount(value, row.id);
           const cancelled = cancellations.includes(row.id);
+          const installmentLabel = row.installmentNumber ? `${row.installmentNumber}/${row.installmentMonths}회차` : "";
+          const installmentAmounts = value.installmentAmounts ?? [];
+          const billedPrincipal = installmentAmounts.find(a => a.rowId === row.id)?.amount;
           return (
             <div
               key={row.id}
@@ -762,13 +778,15 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                         : value.selected.filter((id) => id !== row.id),
                       deferred: value.deferred.filter((id) => id !== row.id),
                       preWithdrawalCancelled: cancellations.filter(id => id !== row.id),
+                      installmentAmounts: e.target.checked ? installmentAmounts : installmentAmounts.filter(a => a.rowId !== row.id),
                       verified: false,
                     })
                   }
                 />
                 <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1 @2xl:grid @2xl:grid-cols-[minmax(0,1fr)_8rem_minmax(12rem,0.85fr)] @2xl:items-center">
                   <span className="w-full min-w-0 pr-16 @2xl:w-auto @2xl:pr-0">
-                    <strong className="block text-xl leading-snug [overflow-wrap:anywhere]">{row.title}</strong>
+                    <strong className="block text-xl leading-snug [overflow-wrap:anywhere]">{row.title}{installmentLabel && <span className="ml-2 inline-block text-base font-bold text-primary">{installmentLabel}</span>}</strong>
+                    {installmentLabel && row.approvedAmount != null && <span className="block text-sm text-muted-foreground tabular-nums">총 승인 {formatMinor(row.approvedAmount, "KRW")}</span>}
                     {(row.carried || deferred || discount > 0 || cancelled) && (
                       <span className="flex flex-wrap gap-x-3 text-sm text-muted-foreground">
                         {row.carried && <span>이전 청구 미확인</span>}
@@ -781,10 +799,10 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                   <time dateTime={row.date} className="text-lg font-bold whitespace-nowrap tabular-nums">{row.date}</time>
                   <span className="ml-auto flex max-w-full flex-wrap items-baseline justify-end gap-x-2 @2xl:ml-0 @2xl:justify-self-end">
                     {row.amount === null ? <>
-                      <strong className="text-lg">원화 미확정</strong>
+                      <strong className="text-lg">{billedPrincipal ? "회차 금액 확인" : "원화 미확정"}</strong>
                       <span className="text-sm text-muted-foreground">검산 제외</span>
                     </> : <>
-                      {row.amount !== 0 && <span className="text-sm font-medium">{row.amount < 0 ? "취소" : "승인"}</span>}
+                      {row.amount !== 0 && <span className="text-sm font-medium">{installmentLabel ? "이번 회차" : row.amount < 0 ? "취소" : "승인"}</span>}
                       <strong className="text-2xl leading-tight tabular-nums [overflow-wrap:anywhere]">{formatMinor(row.amount, "KRW")}</strong>
                     </>}
                   </span>
@@ -795,6 +813,26 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                   상세 <ChevronDown size={16} aria-hidden="true" className="group-open:rotate-180" />
                 </summary>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-b-xl border-t border-border bg-background/45 px-3 py-2 text-sm @2xl:px-4">
+                  {installmentLabel && row.suggestedAmount != null && (
+                    row.installmentNumber === row.installmentMonths
+                      ? <p className="tabular-nums">마지막 회차 · 잔여 원금 {formatMinor(row.suggestedAmount, "KRW")}</p>
+                      : <label className="inline-flex flex-wrap items-center gap-2">
+                        <span>이번 회차 원금 · 원</span>
+                        <input className="h-9 w-28 rounded-lg border border-input bg-card px-2 text-right text-sm tabular-nums"
+                          aria-label={`${row.title} ${installmentLabel} 청구 원금 · 원`} inputMode="numeric" maxLength={20}
+                          value={billedPrincipal ?? ""} placeholder={String(row.suggestedAmount)}
+                          onChange={e => {
+                            const amount = e.target.value;
+                            const amounts = installmentAmounts.filter(a => a.rowId !== row.id);
+                            if (amount) amounts.push({ rowId: row.id, amount });
+                            change({ ...value, installmentAmounts: amounts, verified: false,
+                              selected: amount && !value.selected.includes(row.id) ? [...value.selected, row.id] : value.selected,
+                              deferred: amount ? value.deferred.filter(id => id !== row.id) : value.deferred,
+                            });
+                          }} />
+                        <span className="text-muted-foreground">균등 배분 {formatMinor(row.suggestedAmount, "KRW")}</span>
+                      </label>
+                  )}
                   {row.amount !== null && row.amount > 0 ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                     <label className="inline-flex items-center gap-2"><span>청구할인 · 원</span>
                       <input className="h-9 w-24 rounded-lg border border-input bg-card px-2 text-right text-sm tabular-nums" aria-label={`${row.title} 청구할인 · 원`} inputMode="numeric" maxLength={20} placeholder="0"
@@ -811,7 +849,7 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                   {(row.canCancelBeforeWithdrawal || cancelled) && (
                     <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 font-medium">
                       <input type="checkbox" className="size-4 accent-primary"
-                        aria-label={`${row.title} 출금 전 매출취소`}
+                        aria-label={installmentLabel ? `${row.title} ${installmentLabel} 출금 전 매출취소 · 할부 전체 취소` : `${row.title} 출금 전 매출취소`}
                         checked={cancelled}
                         onChange={event => {
                           const checked = event.target.checked;
@@ -823,7 +861,7 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                           });
                         }}
                       />
-                      출금 전 매출취소
+                      {installmentLabel ? "할부 전체 취소 · 이번 회차 출금 전" : "출금 전 매출취소"}
                     </label>
                   )}
                   <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -840,6 +878,7 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                             : [...value.deferred, row.id],
                           selected: value.selected.filter((id) => id !== row.id),
                           preWithdrawalCancelled: cancellations.filter(id => id !== row.id),
+                          installmentAmounts: installmentAmounts.filter(a => a.rowId !== row.id),
                           verified: false,
                         })
                       }
@@ -849,6 +888,7 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
                         : "이번 청구에 없음 → 이월"}
                     </Button>
                   </div>
+                  {installmentLabel && cancelled && <p className="w-full text-primary">검산을 완료하면 이번 회차의 할인 후 금액을 출금 예정액에서 빼고 남은 회차의 청구를 중단해요. 이미 납부한 회차의 환급은 실제 내역에 따라 기록해요.</p>}
                 </div>
               </details>
             </div>

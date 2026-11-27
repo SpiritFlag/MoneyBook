@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { bookDate, parseDateQuery, shiftDate, todayInBook, todayInSeoul } from "./date";
 import { categories, categoryAmounts, consumptionKrw, daySummary, monthAmount, toMinor, type Expense } from "./expense";
-import { consumptionRecords, incomeMinor, netConsumption, operationExpenses, operationPostings, type Operation } from "./operations";
+import { statementReferencesExpense, consumptionRecords, incomeMinor, netConsumption, operationExpenses, operationPostings, type Operation } from "./operations";
 import { assetLedger, assetPosition } from "./asset";
 import { RepositoryError, type Book } from "./expense-repository";
 import { page, getRecord, overview, monthlyBook } from "./mcp-queries";
@@ -250,7 +250,7 @@ export function recordDetail(book: Book, q: z.infer<typeof detailSchema>) {
     add("asset", "assets", e.assetId); add("loan", "loans", e.loanPayment?.loanId); add("recurring_source", "expenses", e.recurringSourceId);
     if (e.valuationSource?.includes("/")) add("valuation_source", "operations", e.valuationSource.split("/")[0]);
     if (e.monthlyRecurring || e.recurringSeriesId) for (const other of book.expenses.filter(x => x.id !== e.id && recurringSeries(x) === recurringSeries(e))) add("recurring_series", "expenses", other.id);
-    for (const op of book.operations.filter(o => o.sourceId === e.id || o.parentId === e.id || o.selected.includes(e.id) || o.deferred.includes(e.id) || o.allocations.some(a => a.targetId === e.id))) add(op.kind, "operations", op.id);
+    for (const op of book.operations.filter(o => o.sourceId === e.id || o.parentId === e.id || statementReferencesExpense(o, e.id) || o.allocations.some(a => a.targetId === e.id))) add(op.kind, "operations", op.id);
   } else if (q.collection === "operations") {
     const o = book.operations.find(o => o.id === q.id)!;
     add("source", "expenses", o.sourceId); add("parent", "expenses", o.parentId); add("asset", "assets", o.assetId); add("payment_asset", "assets", o.payment?.assetId);

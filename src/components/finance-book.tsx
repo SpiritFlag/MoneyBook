@@ -17,6 +17,7 @@ import {
   tollRemaining,
   statementRows,
   statementDiscount,
+  deferredInstallmentHistory,
   type OperationKind,
 } from "@/lib/operations";
 
@@ -314,6 +315,7 @@ export function RecordPage({
   const postings = operationPostings(book.operations, book.assets);
   const related = postings.filter((p) => p.href === `/records/${id}`);
   const billRows = op.kind === "statement" ? statementRows(op, book, op.id) : [];
+  const historyRows = op.kind === "statement" ? [...billRows, ...deferredInstallmentHistory(op, book, billRows)] : [];
   const settlement = op.kind === "statement" ? statementPaymentSummary(op, book, billRows) : null;
   return (
     <>
@@ -484,26 +486,31 @@ export function RecordPage({
               </dl> : null}
               {!op.verified ? <Button asChild variant="outline" className="mt-4"><Link href={`/records/${op.id}/edit`}>대조 이어하기</Link></Button> : null}
               <ul className="mt-4 space-y-2">
-                {billRows
+                {historyRows
                   .filter(
                     (r) =>
                       op.selected.includes(r.id) || op.deferred.includes(r.id),
                   )
-                  .map((r) => (
-                    <li key={r.id}>
-                      <Link className="text-sm text-primary" href={r.href}>
-                        {r.title} ·{" "}
-                        {r.amount === null
-                          ? "원화 미확정"
-                          : formatMinor(r.amount, "KRW")}{" "}
-                        {op.selected.includes(r.id) && statementDiscount(op, r.id) > 0 ? `− 청구할인 ${formatMinor(statementDiscount(op, r.id), "KRW")} = 청구 ${formatMinor((r.amount ?? 0) - statementDiscount(op, r.id), "KRW")} ` : ""}
-                        ·{" "}
-                        {op.selected.includes(r.id)
-                          ? op.preWithdrawalCancelled?.includes(r.id) ? "출금 전 매출취소" : "확인"
-                          : "다음 청구로 이월"}
+                  .map(row => {
+                    const selected = op.selected.includes(row.id);
+                    const discount = selected ? statementDiscount(op, row.id) : 0;
+                    return <li key={row.id}>
+                      <Link className="transaction-link block rounded-xl bg-background/70 px-4 py-3" href={row.href}>
+                        <span className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                          <strong className="min-w-0 text-lg [overflow-wrap:anywhere]">{row.title}
+                            {row.installmentNumber && <span className="ml-2 inline-block text-base text-primary">{row.installmentNumber}/{row.installmentMonths}회차</span>}
+                          </strong>
+                          <strong className="text-lg tabular-nums">{row.amount === null ? "원화 미확정" : formatMinor(row.amount, "KRW")}</strong>
+                        </span>
+                        <span className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-muted-foreground">
+                          <time dateTime={row.date} className="font-medium tabular-nums">{row.date}</time>
+                          {row.installmentNumber && row.approvedAmount != null && <span>총 승인 {formatMinor(row.approvedAmount, "KRW")}</span>}
+                          {discount > 0 && row.amount !== null && <span>청구할인 {formatMinor(discount, "KRW")} · 할인 후 {formatMinor(row.amount - discount, "KRW")}</span>}
+                          <span>{selected ? op.preWithdrawalCancelled?.includes(row.id) ? "출금 전 매출취소" : "확인" : "다음 청구로 이월"}</span>
+                        </span>
                       </Link>
-                    </li>
-                  ))}
+                    </li>;
+                  })}
               </ul>
               <p className="mt-3 text-sm">
                 연회비 {formatMoney(op.fee, "KRW")} ·{" "}
@@ -514,6 +521,8 @@ export function RecordPage({
           {op.kind === "cancel" ? (
             <p className="rounded-xl bg-secondary/50 p-4 text-sm">
               {op.cancelScope === "partial" ? "부분 취소금액만큼 원래 소비에서 차감했어요." : "원거래의 소비 반영을 취소했어요."}{" "}
+              {op.cancelScope !== "partial" && op.cancelRoute !== "exclude" && book.expenses.some(e => e.id === op.sourceId && e.installmentMonths) ?
+                `이미 납부한 할부 회차에서 돌려받는 금액은 ${formatMoney(op.amount, "KRW")}이에요. ` : ""}
               {op.cancelRoute === "exclude"
                 ? "대금 출금 전 · 해당 명세서 조정"
                 : op.cancelRoute === "credit"

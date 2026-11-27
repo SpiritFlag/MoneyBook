@@ -115,6 +115,7 @@ export const operationInputSchema = z.object({
   selected: z.array(text).max(500),
   deferred: z.array(text).max(500),
   billingDiscounts: z.array(z.object({ rowId: text.min(1), amount })).max(500).optional(),
+  installmentAmounts: z.array(z.object({ rowId: text.min(1), amount })).max(500).optional(),
   preWithdrawalCancelled: z.array(text.min(1)).max(500).optional(),
   fee: amount,
   feeChecked: z.boolean(),
@@ -224,8 +225,19 @@ export function newRow(date: string, id: string): OperationRow {
     route: "",
   };
 }
-function cancelledOnStatement(id: string, ops: readonly Operation[]) {
-  return ops.some(o => o.kind === "statement" && o.verified && o.preWithdrawalCancelled?.includes(id));
+export function installmentRowId(expenseId: string, installmentNumber: number) {
+  return `installment:${expenseId}/${installmentNumber}`;
+}
+export function statementReferencesExpense(op: Operation, expenseId: string) {
+  return op.selected.some(id => statementRowMatchesExpense(id, expenseId)) || op.deferred.some(id => statementRowMatchesExpense(id, expenseId));
+}
+export function statementRowMatchesExpense(rowId: string, expenseId: string) {
+  if (rowId === expenseId) return true;
+  const prefix = `installment:${expenseId}/`;
+  return rowId.startsWith(prefix) && /^[1-9]\d*$/.test(rowId.slice(prefix.length));
+}
+export function cancelledOnStatement(id: string, ops: readonly Operation[]) {
+  return ops.some(o => o.kind === "statement" && o.verified && o.preWithdrawalCancelled?.some(rowId => statementRowMatchesExpense(rowId, id)));
 }
 export function cancelled(id: string, ops: readonly Operation[]) {
   return cancelledOnStatement(id, ops) || ops.some((o) => o.kind === "cancel" && o.sourceId === id && o.cancelScope !== "partial");
@@ -236,6 +248,7 @@ export function cancellationAmount(e: Expense, ops: readonly Operation[], route?
   // calculation treats it as fully cancelled; the original bill still includes it.
   if (!route && cancelledOnStatement(e.id, ops)) return cardAmount(e) ?? 0;
   const cancellations = ops.filter(o => o.kind === "cancel" && o.sourceId === e.id && (!route || o.cancelRoute === route));
+  if (e.installmentMonths && !route && cancellations.some(o => o.cancelScope === "full" && o.cancelRoute !== "exclude")) return cardAmount(e) ?? 0;
   if (cancellations.some(o => o.cancelScope === undefined)) return cardAmount(e) ?? 0;
   return cancellations.reduce((sum, o) => sum + (toMinor(o.amount, "KRW") ?? 0), 0);
 }
@@ -322,11 +335,87 @@ export function cardAmount(e: Expense): number | null {
       ? null
       : toMinor(e.krwAmount, "KRW");
 }
+export type Installment = {
+  rowId: string;
+  installmentNumber: number;
+  amount: number | null;
+  suggestedAmount: number | null;
+  remainingBefore: number | null;
+  status: "scheduled" | "billed" | "paid" | "cancelled" | "stopped";
+  statement?: Operation;
+};
+
+export function installmentSchedule(expense: Expense, operations: readonly Operation[]): Installment[] {
+  const months = expense.installmentMonths;
+  if (!months) return [];
+  const approved = cardAmount(expense);
+  let remaining = approved === null ? null : approved - cancellationAmount(expense, operations, "exclude");
+  const statements = new Map<string, Operation>();
+  let closed = false;
+  for (const op of operations) {
+    if (op.kind === "statement" && op.verified && op.card === expense.paymentMethod) {
+      for (const id of op.selected) if (statementRowMatchesExpense(id, expense.id)) statements.set(id, op);
+    }
+    if (op.kind === "cancel" && op.sourceId === expense.id && op.cancelScope !== "partial") closed = true;
+  }
+  let cancelledBeforeWithdrawal = false;
+  const schedule: Installment[] = [];
+  for (let n = 1; n <= months; n++) {
+    const rowId = installmentRowId(expense.id, n);
+    const statement = statements.get(rowId);
+    const suggestedAmount = remaining === null ? null : Math.ceil(remaining / (months - n + 1));
+    const saved = statement?.installmentAmounts?.find(entry => entry.rowId === rowId);
+    const amount = saved ? toMinor(saved.amount, "KRW") : suggestedAmount;
+    const marked = statement?.preWithdrawalCancelled?.includes(rowId);
+    let status: Installment["status"] = "scheduled";
+    if (cancelledBeforeWithdrawal || (closed && !statement)) status = "stopped";
+    else if (marked) status = "cancelled";
+    else if (statement) status = statement.payment ? "paid" : "billed";
+    schedule.push({ rowId, installmentNumber: n, amount, suggestedAmount, remainingBefore: remaining, status, statement });
+    if (marked) cancelledBeforeWithdrawal = true;
+    remaining = remaining === null || amount === null ? null : remaining - amount;
+  }
+  return schedule;
+}
+
+export function installmentRefundableAmount(expense: Expense, operations: readonly Operation[], excludeId = "", asOf?: string) {
+  const paid = installmentSchedule(expense, operations).reduce((sum, row) => {
+    if (row.status !== "paid" || !row.statement?.payment || (asOf && row.statement.payment.date > asOf)) return sum;
+    return sum + (row.amount ?? 0) - statementDiscount(row.statement, row.rowId);
+  }, 0);
+  const settled = operations.filter(o => o.kind === "cancel" && o.sourceId === expense.id &&
+    o.id !== excludeId && o.cancelRoute !== "exclude" && (!asOf || o.date <= asOf))
+    .reduce((sum, o) => sum + (toMinor(o.amount, "KRW") ?? 0), 0);
+  return paid - settled;
+}
+
+function validateInstallmentSettlement(op: Operation, expense: Expense, operations: readonly Operation[]) {
+  if (op.cancelScope !== "full") throw new Error("이미 납부한 할부 회차의 환급은 구매 전체 취소로 기록해 주세요.");
+  const schedule = installmentSchedule(expense, operations);
+  if (schedule.some(row => row.status === "billed" && (row.amount ?? 0) > statementDiscount(row.statement!, row.rowId)))
+    throw new Error("아직 납부하지 않은 회차는 해당 명세서에서 출금 전 매출취소 여부를 먼저 확인해 주세요.");
+  const paid = schedule.flatMap(row => row.status === "paid" && row.statement?.payment ? [row.statement] : []);
+  if (!paid.length || paid.some(s => s.payment!.date > op.date))
+    throw new Error("이미 납부한 할부 회차를 확인한 뒤 실제 취소일을 입력해 주세요.");
+  const value = toMinor(op.amount, "KRW");
+  if (!value || value > installmentRefundableAmount(expense, operations, op.id, op.date))
+    throw new Error("할부 환급액은 실제 납부액에서 이미 기록한 환급·취소전표를 뺀 금액 이내여야 해요.");
+  if (op.cancelRoute === "credit" && paid.some(statement => statement.month >= op.month))
+    throw new Error("할부 취소전표는 납부한 회차의 명세서 다음 달 이후에 반영해 주세요.");
+}
+
+type StatementRow = {
+  id: string; title: string; date: string; amount: number | null; href: string; carried: boolean;
+  canCancelBeforeWithdrawal: boolean;
+  installmentNumber?: number; installmentMonths?: number; approvedAmount?: number | null;
+  suggestedAmount?: number | null; remainingBefore?: number | null;
+};
+
 export function statementRows(
   input: OperationInput,
   book: BookData,
   ownId = "",
-) {
+): StatementRow[] {
   const claimed = new Set(
     book.operations
       .filter((o) => o.kind === "statement" && o.id !== ownId && o.verified)
@@ -348,15 +437,31 @@ export function statementRows(
             c.cancelRoute === "exclude" && c.cancelScope !== "partial",
         ),
     )
-    .map(e => {
+    .flatMap((e): StatementRow[] => {
       const approved = cardAmount(e);
+      const href = `/transactions/${e.id}`;
+      if (e.installmentMonths) {
+        const schedule = installmentSchedule(e, book.operations);
+        const next = schedule.find(row => !row.statement || row.statement.id === ownId || row.statement.month >= input.month);
+        if (!next || next.status === "stopped" || (next.statement && next.statement.id !== ownId)) return [];
+        const override = input.installmentAmounts?.find(entry => entry.rowId === next.rowId);
+        const amount = next.suggestedAmount === null ? null : override ? toMinor(override.amount, "KRW") : next.suggestedAmount;
+        const carried = book.operations.some(op => op.kind === "statement" && op.verified && op.month < input.month &&
+          op.card === e.paymentMethod && op.deferred.includes(next.rowId));
+        return [{
+          id: next.rowId, title: e.title, date: e.paymentDate, href, amount, carried,
+          installmentNumber: next.installmentNumber, installmentMonths: e.installmentMonths,
+          approvedAmount: approved, suggestedAmount: next.suggestedAmount, remainingBefore: next.remainingBefore,
+          canCancelBeforeWithdrawal: amount !== null && amount > 0,
+        }];
+      }
       const amount = approved === null ? null : approved - cancellationAmount(e, book.operations, "exclude");
-      return {
-        id: e.id, title: e.title, date: e.paymentDate, amount, href: `/transactions/${e.id}`,
+      return [{
+        id: e.id, title: e.title, date: e.paymentDate, amount, href,
         carried: e.paymentDate < input.start,
         canCancelBeforeWithdrawal: amount !== null && amount > 0 &&
           !book.operations.some(o => o.kind === "cancel" && o.sourceId === e.id && o.cancelRoute !== "exclude"),
-      };
+      }];
     });
   const slips = book.operations
     .filter(
@@ -389,6 +494,24 @@ export function statementRows(
 }
 export function statementDiscount(input: OperationInput, rowId: string) {
   return toMinor(input.billingDiscounts?.find(d => d.rowId === rowId)?.amount ?? "0", "KRW") ?? 0;
+}
+// An installment carried on an older bill can already belong to a later one.
+// Keep that link in read-only history without offering it for selection again.
+export function deferredInstallmentHistory(statement: Operation, book: BookData, rows: StatementRow[]): StatementRow[] {
+  const visible = new Set(rows.map(row => row.id));
+  const missing = new Set(statement.deferred.filter(id => id.startsWith("installment:") && !visible.has(id)));
+  if (!missing.size) return [];
+  return book.expenses.filter(e => e.installmentMonths && e.paymentMethod === statement.card).flatMap(e =>
+    installmentSchedule(e, book.operations).filter(row => missing.has(row.rowId)).map(row => {
+      const saved = statement.installmentAmounts?.find(entry => entry.rowId === row.rowId);
+      return {
+        id: row.rowId, title: e.title, date: e.paymentDate, href: `/transactions/${e.id}`,
+        amount: saved ? toMinor(saved.amount, "KRW") : row.suggestedAmount,
+        installmentNumber: row.installmentNumber, installmentMonths: e.installmentMonths,
+        approvedAmount: cardAmount(e), carried: false, canCancelBeforeWithdrawal: false,
+      };
+    })
+  );
 }
 export function statementTotal(input: OperationInput, rows: ReturnType<typeof statementRows>) {
   return rows.filter(row => input.selected.includes(row.id))
@@ -612,6 +735,7 @@ export function validateOperations(book: BookData, verifyingId?: string) {
   }
   for (const op of book.operations) {
     if (op.kind !== "statement" && op.preWithdrawalCancelled?.length) fail("출금 전 매출취소는 카드 명세서에만 기록할 수 있어요.");
+    if (op.kind !== "statement" && op.installmentAmounts?.length) fail("할부 회차 금액은 카드 명세서에 입력해 주세요.");
     if (op.recoverySurplusAsIncome && op.kind !== "recovery") fail("정산 차액의 기타 수입 처리는 분담금 회수에만 사용할 수 있어요.");
     if (new Set(op.rows.map((r) => r.id)).size !== op.rows.length)
       fail("행 ID가 중복되었어요.");
@@ -754,31 +878,43 @@ export function validateOperations(book: BookData, verifyingId?: string) {
       const e = expense(op.sourceId);
       if (e.paymentKind !== "card")
         fail("카드 승인 거래에서 취소를 시작해 주세요.");
-      // Earlier pre-bill partial exclusions may coexist with the cancellation
-      // of the remaining billed sale. Validate those exclusions against the original approval.
-      const others = book.operations.filter(o => o.id !== op.id && !(op.cancelRoute === "exclude" && o.kind === "statement"));
-      if (op.cancelRoute !== "exclude" && cancelledOnStatement(e.id, others)) fail("명세서에서 이미 출금 전 매출취소를 반영한 승인이에요.");
-      if (op.cancelScope !== "partial" && cancelled(e.id, others)) fail("이미 전액 취소가 연결되어 있어요.");
-      const remaining = remainingCardAmount(e, others);
-      const unpricedDeletion = op.cancelScope === "full" && op.cancelRoute === "exclude" && (remaining === null || remaining === 0);
-      if (!unpricedDeletion && (op.cancelScope !== undefined || op.cancelRoute !== "exclude")) {
-        const value = money(op.amount, "KRW");
-        if (remaining === null || value <= 0 || value > remaining) fail(op.cancelScope === "partial" ? "취소금액은 남은 승인금액 이내여야 해요." : "전액 취소 금액은 남은 승인금액과 같아야 해요.");
-        if (op.cancelScope !== "partial" && value !== remaining) fail("전액 취소 금액은 남은 승인금액과 같아야 해요.");
-        if (op.cancelScope === "partial" && value === remaining && !cancelled(e.id, others)) fail("남은 금액 전체를 취소하려면 전액 취소를 선택해 주세요.");
-      }
-      const billed = book.operations.find(
-        (o) =>
-          o.kind === "statement" && o.verified && o.selected.includes(e.id),
-      );
-      if (op.cancelRoute === "exclude" && billed?.payment && (op.id === verifyingId || op.date > billed.payment.date))
-        fail(
-          "이미 납부한 승인은 납부 후 처리 방식을 선택해 주세요.",
+      if (e.installmentMonths && op.cancelRoute !== "exclude") {
+        validateInstallmentSettlement(op, e, book.operations);
+      } else {
+        // Earlier pre-bill partial exclusions may coexist with the cancellation
+        // of the remaining billed sale. Validate those exclusions against the original approval.
+        const others = book.operations.filter(o => o.id !== op.id && !(op.cancelRoute === "exclude" && o.kind === "statement") &&
+          !(e.installmentMonths && o.kind === "cancel" && o.cancelRoute !== "exclude"));
+        if (op.cancelRoute !== "exclude" && cancelledOnStatement(e.id, others)) fail("명세서에서 이미 출금 전 매출취소를 반영한 승인이에요.");
+        if (op.cancelScope !== "partial" && cancelled(e.id, others)) fail("이미 전액 취소가 연결되어 있어요.");
+        const remaining = remainingCardAmount(e, others);
+        const unpricedDeletion = op.cancelScope === "full" && op.cancelRoute === "exclude" && (remaining === null || remaining === 0);
+        if (!unpricedDeletion && (op.cancelScope !== undefined || op.cancelRoute !== "exclude")) {
+          const value = money(op.amount, "KRW");
+          if (remaining === null || value <= 0 || value > remaining) fail(op.cancelScope === "partial" ? "취소금액은 남은 승인금액 이내여야 해요." : "전액 취소 금액은 남은 승인금액과 같아야 해요.");
+          if (op.cancelScope !== "partial" && value !== remaining) fail("전액 취소 금액은 남은 승인금액과 같아야 해요.");
+          if (op.cancelScope === "partial" && value === remaining && !cancelled(e.id, others)) fail("남은 금액 전체를 취소하려면 전액 취소를 선택해 주세요.");
+        }
+        const billed = book.operations.find(
+          (o) =>
+            o.kind === "statement" && o.verified && o.selected.some(id => statementRowMatchesExpense(id, e.id)),
         );
-      if (op.cancelRoute !== "exclude" && !billed?.payment)
-        fail("납부 후 취소는 원승인의 실제 납부를 먼저 연결해 주세요.");
-      if (op.cancelScope !== undefined && op.date < (op.cancelRoute === "exclude" ? e.paymentDate : billed!.payment!.date)) fail("취소일은 승인일 또는 실제 납부일 이후여야 해요.");
-      if (op.cancelScope !== undefined && op.cancelRoute === "credit" && op.month <= billed!.month) fail("취소매출은 원명세서 다음 달 이후에 반영해 주세요.");
+        if (e.installmentMonths && billed && op.id === verifyingId)
+          fail("청구된 할부는 해당 명세서에서 출금 전 취소를 표시하거나 납부 후 환급을 기록해 주세요.");
+        if (e.installmentMonths && op.cancelScope === "partial") {
+          const partials = book.operations.filter(o => o.cancelScope === "partial");
+          if ((cardAmount(e) ?? 0) - cancellationAmount(e, partials, "exclude") < e.installmentMonths)
+            fail("부분 취소 후 남은 할부 원금은 각 회차에 1원 이상 배분할 수 있어야 해요.");
+        }
+        if (op.cancelRoute === "exclude" && billed?.payment && (op.id === verifyingId || op.date > billed.payment.date))
+          fail(
+            "이미 납부한 승인은 납부 후 처리 방식을 선택해 주세요.",
+          );
+        if (op.cancelRoute !== "exclude" && !billed?.payment)
+          fail("납부 후 취소는 원승인의 실제 납부를 먼저 연결해 주세요.");
+        if (op.cancelScope !== undefined && op.date < (op.cancelRoute === "exclude" ? e.paymentDate : billed!.payment!.date)) fail("취소일은 승인일 또는 실제 납부일 이후여야 해요.");
+        if (op.cancelScope !== undefined && op.cancelRoute === "credit" && op.month <= billed!.month) fail("취소매출은 원명세서 다음 달 이후에 반영해 주세요.");
+      }
       if (op.cancelScope !== undefined && op.cancelRoute === "credit" && op.month < op.date.slice(0, 7)) fail("취소매출 반영 월은 취소일보다 앞설 수 없어요.");
       if (op.cancelScope === "partial" && (netConsumption(e, book.operations) ?? 0) < 0) fail("취소 후 소비보다 보험금이 커요. 보험금 배분을 먼저 정정해 주세요.");
       if (
@@ -813,6 +949,21 @@ export function validateOperations(book: BookData, verifyingId?: string) {
       )
         fail("같은 카드·월의 명세서가 있어요.");
       const rows = statementRows(op, book, op.id);
+      const overrides = op.installmentAmounts ?? [];
+      if (new Set(overrides.map(entry => entry.rowId)).size !== overrides.length)
+        fail("같은 할부 회차의 청구 원금이 중복되었어요.");
+      for (const override of overrides) {
+        const value = money(override.amount, "KRW");
+        if (op.verified ? !op.selected.includes(override.rowId) : op.id !== verifyingId) continue;
+        const row = rows.find(candidate => candidate.id === override.rowId);
+        if (!row?.installmentNumber || !row.installmentMonths || row.remainingBefore == null)
+          throw new Error("원화가 확정된 할부 회차의 청구 원금을 확인해 주세요.");
+        const laterMonths = row.installmentMonths - row.installmentNumber;
+        if (value <= 0 || value > row.remainingBefore - laterMonths)
+          fail("이번 회차와 남은 각 회차에 1원 이상의 할부 원금을 배분해 주세요.");
+        if (laterMonths === 0 && value !== row.remainingBefore)
+          fail("마지막 할부 회차는 남은 원금과 일치해야 해요.");
+      }
       if (
         new Set(op.selected).size !== op.selected.length ||
         op.selected.some((id) => op.deferred.includes(id))

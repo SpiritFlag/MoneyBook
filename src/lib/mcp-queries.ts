@@ -7,7 +7,7 @@ import { currencyOptions } from "./currency";
 import { bookDate, parseDateQuery, todayInBook, todayInSeoul } from "./date";
 import { dailyRecords } from "./daily-records";
 import { categories, categoryAmounts, dailyExpenses, daySummary, monthAmount, receiptSummary } from "./expense";
-import { consumptionRecords, netConsumption, incomeMinor, operationLabels, operationPostings, sharedRemaining, tollRemaining } from "./operations";
+import { statementReferencesExpense, consumptionRecords, netConsumption, incomeMinor, operationLabels, operationPostings, sharedRemaining, tollRemaining } from "./operations";
 import { loanSummary, recordedLoanTotals } from "./loan";
 
 const date = z.string().refine(v => parseDateQuery(v) !== null, "Use a valid YYYY-MM-DD date (1900–9999).");
@@ -121,7 +121,7 @@ export function getRecord(book: Book, query: z.infer<typeof recordQuerySchema>) 
   if (query.collection === "gameCurrencies") return { record: found(book.gameCurrencies.find(r => r.code === query.id)) };
   if (query.collection === "expenses") {
     const expense = found(book.expenses.find(e => e.id === query.id));
-    return { record: expense, receipt: receiptSummary(expense), netConsumptionKrw: netConsumption(expense, book.operations), linkedOperations: page(book.operations.filter(o => o.sourceId === query.id || o.parentId === query.id || o.allocations.some(a => a.targetId === query.id) || o.selected.includes(query.id) || o.deferred.includes(query.id)), query) };
+    return { record: expense, receipt: receiptSummary(expense), netConsumptionKrw: netConsumption(expense, book.operations), linkedOperations: page(book.operations.filter(o => o.sourceId === query.id || o.parentId === query.id || o.allocations.some(a => a.targetId === query.id) || statementReferencesExpense(o, query.id)), query) };
   }
   if (query.collection === "operations") {
     const record = found(book.operations.find(r => r.id === query.id));

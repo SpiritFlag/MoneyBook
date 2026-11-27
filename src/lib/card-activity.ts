@@ -1,7 +1,7 @@
 import type { Card } from "./card";
 import { signedMinor } from "./asset";
 import { toMinor, type Currency } from "./expense";
-import { cancelled, cancellationAmount, cardAmount, statementCancellationTotal, statementRows, statementWithdrawalAmount, type BookData, type Operation } from "./operations";
+import { cancelled, cancellationAmount, cardAmount, installmentSchedule, statementCancellationTotal, statementRowMatchesExpense, statementRows, statementWithdrawalAmount, type BookData, type Operation } from "./operations";
 
 export type CardActivity = {
   id: string;
@@ -15,6 +15,7 @@ export type CardActivity = {
   topup: boolean;
   cancelled: boolean;
   cancelledAmount?: number;
+  installments?: { months: number; billed: number; paid: number };
   statement?: Operation;
   draft?: Operation;
 };
@@ -43,19 +44,22 @@ export function statementPaymentSummary(
 
 // Approval dates and full payment amounts are independent of usage dates and personal shares.
 export function cardActivity(card: Card, book: BookData, start = "", end = ""): CardActivity[] {
-  const statements = book.operations.filter(op => op.kind === "statement" && op.card === card.name)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const statements = cardStatements(card, book);
   const status = (id: string) => ({
     cancelled: cancelled(id, book.operations),
-    statement: statements.find(op => op.verified && op.selected.includes(id)),
-    draft: statements.find(op => !op.verified && op.selected.includes(id)),
+    statement: statements.find(op => op.verified && op.selected.some(rowId => statementRowMatchesExpense(rowId, id))),
+    draft: statements.find(op => !op.verified && op.selected.some(rowId => statementRowMatchesExpense(rowId, id))),
   });
   const expenses: CardActivity[] = book.expenses
     .filter(e => card.kind === "debit" ? e.paymentKind === "debit" && e.debitCardId === card.id
       : e.paymentKind === "card" && e.paymentMethod === card.name)
-    .map(e => ({ id: e.id, title: e.title, date: e.paymentDate, time: e.time,
-      amount: e.paidAmount, currency: e.currency, krwAmount: cardAmount(e),
-      href: `/transactions/${e.id}`, topup: false, cancelledAmount: cancellationAmount(e, book.operations), ...status(e.id) }));
+    .map(e => {
+      const schedule = e.installmentMonths ? installmentSchedule(e, book.operations) : [];
+      return { id: e.id, title: e.title, date: e.paymentDate, time: e.time,
+        amount: e.paidAmount, currency: e.currency, krwAmount: cardAmount(e),
+        installments: e.installmentMonths ? { months: e.installmentMonths, billed: schedule.filter(row => row.statement).length, paid: schedule.filter(row => row.status === "paid").length } : undefined,
+        href: `/transactions/${e.id}`, topup: false, cancelledAmount: cancellationAmount(e, book.operations), ...status(e.id) };
+    });
   const topups: CardActivity[] = book.operations.filter(op => op.kind === "transfer").flatMap(op => op.rows
     .filter(row => card.kind === "debit" ? row.debitCardId === card.id : row.cardId === card.id)
     .map(row => {

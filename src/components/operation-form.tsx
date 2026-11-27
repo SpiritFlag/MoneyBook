@@ -25,13 +25,15 @@ import {
   operationLabels,
   operationInputSchema,
   remainingCardAmount,
+  installmentRefundableAmount,
+  statementRowMatchesExpense,
   cancelled,
   type OperationKind,
   type OperationInput,
   type Operation,
   type BookData,
 } from "@/lib/operations";
-import { expenseInputSchema, type Currency } from "@/lib/expense";
+import { expenseInputSchema, type Currency, type Expense } from "@/lib/expense";
 import { saveOperation, operationsKey } from "@/lib/use-operations";
 import { ledgerKey } from "@/lib/use-expenses";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
@@ -40,6 +42,21 @@ import { defaultTransitAsset } from "@/lib/transit-assets";
 import { normalizeTransitOperation } from "@/lib/operations";
 import { TransitEditor } from "./transit-editor";
 import { formatMoney } from "@/lib/expense";
+
+function cancellationDefaults(expense: Expense | undefined, operations: Operation[], date: string) {
+  const billed = expense && operations.filter(op => op.kind === "statement" && op.verified && op.payment &&
+    op.selected.some(rowId => statementRowMatchesExpense(rowId, expense.id))).sort((a, b) => b.month.localeCompare(a.month))[0];
+  const currentMonth = date.slice(0, 7);
+  const [year, month] = (billed && billed.month > currentMonth ? billed.month : currentMonth).split("-").map(Number);
+  const amount = !expense ? 0 : expense.installmentMonths && billed
+    ? installmentRefundableAmount(expense, operations, "", date)
+    : remainingCardAmount(expense, operations);
+  return {
+    sourceId: expense?.id ?? "", sourceRevision: expense?.revision, amount: String(amount ?? 0),
+    cancelScope: "full" as const, cancelRoute: billed ? "credit" as const : "exclude" as const,
+    month: new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7), payment: null,
+  };
+}
 
 export function OperationForm({
   kind,
@@ -82,16 +99,7 @@ export function OperationForm({
       next.title = expense.title;
     }
     if (expense && kind === "cancel") {
-      next.title = `${expense.title} 취소`;
-      next.cancelScope = "full";
-      next.sourceRevision = expense.revision;
-      next.amount = String(remainingCardAmount(expense, book.operations) ?? 0);
-      const billed = book.operations.find(o => o.kind === "statement" && o.verified && o.payment && o.selected.includes(expense.id));
-      if (billed) {
-        next.cancelRoute = "credit";
-        const [year, month] = (billed.month > date.slice(0, 7) ? billed.month : date.slice(0, 7)).split("-").map(Number);
-        next.month = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7);
-      }
+      Object.assign(next, cancellationDefaults(expense, book.operations, date), { title: `${expense.title} 취소` });
     }
     return next;
   });
@@ -110,10 +118,13 @@ export function OperationForm({
   const editor = { value, change, book, id: existing?.id };
   const cancelExpense = book.expenses.find(e => e.id === value.sourceId);
   const cancelRemaining = cancelExpense ? remainingCardAmount(cancelExpense, book.operations.filter(o => o.id !== existing?.id)) : null;
-  const unpaidStatement = kind === "cancel" && !existing && book.operations.find(op =>
-    op.kind === "statement" && !op.payment && op.selected.includes(value.sourceId),
-  );
-  if (kind === "cancel" && !existing && cancelExpense && cancelled(cancelExpense.id, book.operations)) {
+  const cancelStatements = kind === "cancel" ? book.operations.filter(op => op.kind === "statement" && op.selected.some(rowId => statementRowMatchesExpense(rowId, value.sourceId))) : [];
+  const unpaidStatement = !existing && cancelStatements.find(op => !op.payment && !op.preWithdrawalCancelled?.some(rowId => statementRowMatchesExpense(rowId, value.sourceId)));
+  const billedInstallment = !!cancelExpense?.installmentMonths && cancelStatements.some(op => op.verified);
+  const hasInstallmentPayment = !!cancelExpense?.installmentMonths && cancelStatements.some(op => op.verified && op.payment);
+  const settlingInstallment = !!cancelExpense?.installmentMonths && value.cancelRoute !== "exclude";
+  const refundable = kind === "cancel" && cancelExpense?.installmentMonths ? installmentRefundableAmount(cancelExpense, book.operations, existing?.id, value.date) : 0;
+  if (kind === "cancel" && !existing && cancelExpense && cancelled(cancelExpense.id, book.operations) && refundable <= 0) {
     return <p className="rounded-xl bg-secondary/50 p-4 text-sm">
       {cancelExpense.title} 매출은 이미 전액 취소됐어요.{" "}
       <Link className="font-medium text-primary underline" href={`/transactions/${cancelExpense.id}`}>원거래 보기</Link>
@@ -140,7 +151,7 @@ export function OperationForm({
           const submitter = (event.nativeEvent as SubmitEvent).submitter;
           const draft = kind === "statement" && submitter instanceof HTMLButtonElement && submitter.value === "draft";
           const parsed = operationInputSchema.safeParse(normalizeTransitOperation(
-            draft ? { ...value, verified: false, payment: null } : kind === "cancel" ? { ...value, amount: value.cancelScope === "full" ? String(cancelRemaining ?? 0) : value.amount } : value,
+            draft ? { ...value, verified: false, payment: null } : kind === "cancel" && value.cancelScope === "full" && !settlingInstallment ? { ...value, amount: String(cancelRemaining ?? 0) } : value,
           ));
           if (!parsed.success) {
             setError(
@@ -265,24 +276,12 @@ export function OperationForm({
                       const item = book.expenses.find(
                         (x) => x.id === e.target.value,
                       );
-                      const billed = book.operations.find(o => o.kind === "statement" && o.verified && o.payment && o.selected.includes(e.target.value));
-                      const currentMonth = value.date.slice(0, 7) || date.slice(0, 7);
-                      const [year, month] = (billed && billed.month > currentMonth ? billed.month : currentMonth).split("-").map(Number);
-                      change({
-                        ...value,
-                        sourceId: e.target.value,
-                        cancelScope: "full",
-                        sourceRevision: item?.revision,
-                        amount: item ? String(remainingCardAmount(item, book.operations) ?? 0) : "0",
-                        cancelRoute: billed ? "credit" : "exclude",
-                        month: new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7),
-                        payment: null,
-                      });
+                      change({ ...value, ...cancellationDefaults(item, book.operations, value.date || date) });
                     }}
                   >
                     <option value="">원거래 선택</option>
                     {book.expenses
-                      .filter(e => e.paymentKind === "card" && (existing?.sourceId === e.id || !cancelled(e.id, book.operations)))
+                      .filter(e => e.paymentKind === "card" && (existing?.sourceId === e.id || !cancelled(e.id, book.operations) || (e.installmentMonths && installmentRefundableAmount(e, book.operations) > 0)))
                       .map((e) => (
                         <option key={e.id} value={e.id}>
                           {e.title} · {e.paymentMethod}
@@ -292,11 +291,15 @@ export function OperationForm({
                 </Field>
                 <Field label="취소 범위">
                   <select className="form-control" value={value.cancelScope ?? "full"} disabled={!!existing} onChange={e => change({ ...value, cancelScope: e.target.value as "full" | "partial", amount: String(cancelRemaining ?? 0) })}>
-                    <option value="full">전액 취소 · 남은 금액 전체</option>
-                    <option value="partial">부분 취소</option>
+                    <option value="full">{billedInstallment ? "할부 구매 전체 취소" : "전액 취소 · 남은 금액 전체"}</option>
+                    <option value="partial" disabled={billedInstallment}>부분 취소</option>
                   </select>
                 </Field>
-                <p className="text-sm text-muted-foreground">취소 가능 금액 {cancelRemaining === null ? "원화 확정 필요" : formatMoney(String(cancelRemaining), "KRW")}</p>
+                {settlingInstallment ? <>
+                  <p className="text-sm text-muted-foreground">기납부 할부금 중 환급 기록 가능액 {formatMoney(String(refundable), "KRW")}</p>
+                  <MoneyField label={value.cancelRoute === "credit" ? "취소전표에 실린 기납부 할부금 · 원" : "돌려받을 기납부 할부금 · 원"} value={value.amount} onChange={amount => change({ ...value, amount })} />
+                  <p className="text-xs text-muted-foreground">구매 전체를 취소하고 남은 할부 청구를 중단해요. 이미 낸 금액 중 카드사가 이번에 돌려주는 금액만 적어 주세요.</p>
+                </> : <p className="text-sm text-muted-foreground">취소 가능 금액 {cancelRemaining === null ? "원화 확정 필요" : formatMoney(String(cancelRemaining), "KRW")}</p>}
                 {value.cancelScope === "partial" ? <MoneyField label="취소금액 (원)" value={value.amount} onChange={amount => change({ ...value, amount })} /> : null}
                 {value.cancelScope === "partial" && cancelExpense?.shared ? <p className="text-xs text-muted-foreground">공동 지출의 소비 차감은 기존 본인 부담 비율을 적용해요. 이미 회수한 분담금은 자동으로 반환하지 않아요.</p> : null}
                 <Field label="취소금 처리">
@@ -313,13 +316,13 @@ export function OperationForm({
                       })
                     }
                   >
-                    <option value="exclude">
+                    <option value="exclude" disabled={billedInstallment}>
                       대금 출금 전 · 명세서 청구에서 제외
                     </option>
-                    <option value="credit">
+                    <option value="credit" disabled={!!cancelExpense?.installmentMonths && !hasInstallmentPayment}>
                       납부 후 · 다음 명세서에서 차감
                     </option>
-                    <option value="refund">납부 후 · 계좌로 환급</option>
+                    <option value="refund" disabled={!!cancelExpense?.installmentMonths && !hasInstallmentPayment}>납부 후 · 계좌로 환급</option>
                   </select>
                 </Field>
                 {value.cancelRoute === "credit" ? (
@@ -337,7 +340,7 @@ export function OperationForm({
                 {value.cancelRoute === "refund" ? (
                   <PaymentEditor {...editor} />
                 ) : null}
-                {unpaidStatement && value.cancelRoute === "exclude" && (
+                {unpaidStatement && (value.cancelRoute === "exclude" || billedInstallment) && (
                   <p className="rounded-xl bg-secondary/50 p-3 text-sm">
                     발행된 명세서에 남아 있는 매출이 출금 전에 전액 취소됐나요?{" "}
                     <Link className="font-medium text-primary underline" href={`/records/${unpaidStatement.id}/edit`}>명세서에서 매출취소 체크하기</Link>
@@ -393,7 +396,7 @@ export function OperationForm({
           {kind === "statement" && !value.payment ? <p className="text-sm text-muted-foreground">금액이 맞지 않거나 대조가 덜 끝나도 임시저장할 수 있어요. 저장한 내역은 카드 관리에서 이어서 대조하세요.</p> : null}
           <div className="flex flex-wrap justify-end gap-3">
             {kind === "statement" && !value.payment && !existing?.payment ? <Button type="submit" name="intent" value="draft" variant="outline">{busy ? "저장 중…" : "임시저장"}</Button> : null}
-            <Button type="submit" disabled={kind === "statement" && !value.verified}>{busy ? "저장 중…" : kind === "cancel" && value.cancelScope === "full" && value.cancelRoute === "exclude" ? "전액 취소 · 지출 삭제" : kind === "statement" ? value.payment ? "납부 저장" : "검산 완료 저장" : "기록 저장"}</Button>
+            <Button type="submit" disabled={(kind === "statement" && !value.verified) || (billedInstallment && value.cancelRoute === "exclude")}>{busy ? "저장 중…" : kind === "cancel" && value.cancelScope === "full" && value.cancelRoute === "exclude" ? "전액 취소 · 지출 삭제" : kind === "statement" ? value.payment ? "납부 저장" : "검산 완료 저장" : "기록 저장"}</Button>
           </div>
         </fieldset>
       </form>

@@ -67,6 +67,7 @@ const baseExpenseSchema = z.object({
   assetId: z.string().min(1).max(80).nullable().default(null),
   topup: z.object({ fromId: z.string().max(80), cardId: z.string().max(120).optional(), debitCardId: z.string().max(120).optional(), amount: moneySchema, received: moneySchema, sameTime: z.boolean(), date: dateSchema, time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(), rate: z.string().max(20) }).nullable().default(null),
   paymentKind: z.enum(["card", "debit", "account", "cash", "stored", "transport", "receivable"]),
+  installmentMonths: z.number().int("할부 개월 수는 정수로 입력해 주세요.").min(2, "무이자 할부는 2개월 이상으로 입력해 주세요.").max(600, "할부 개월 수는 600개월까지 입력할 수 있어요.").optional(),
   debitCardId: z.string().uuid().nullable().optional(),
   paymentDate: dateSchema,
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "시각을 확인해 주세요.").nullable(),
@@ -109,6 +110,11 @@ export const expenseInputSchema = baseExpenseSchema.superRefine((value, ctx) => 
   check(value.krwAmount, "KRW", ["krwAmount"]);
   check(value.receiptTotal, value.receiptCurrency, ["receiptTotal"]);
   const paid = toMinor(value.paidAmount, value.currency);
+  if (value.installmentMonths !== undefined) {
+    if (value.paymentKind !== "card") ctx.addIssue({ code: "custom", message: "무이자 할부는 신용카드 승인에서 선택해 주세요.", path: ["installmentMonths"] });
+    const won = value.currency === "KRW" ? paid : value.krwAmount === null ? null : toMinor(value.krwAmount, "KRW");
+    if (paid === 0 || (won !== null && won < value.installmentMonths)) ctx.addIssue({ code: "custom", message: "할부는 회차마다 1원 이상 청구될 수 있는 승인금액이 필요해요.", path: ["paidAmount"] });
+  }
   const own = value.ownAmount === null ? null : toMinor(value.ownAmount, value.currency);
   if (value.shared && (own === null || paid === null || own > paid)) ctx.addIssue({ code: "custom", message: "본인 부담액은 0 이상, 실제 결제액 이하여야 해요.", path: ["ownAmount"] });
   if (value.useKind === "period" && (!value.useEnd || value.useEnd < value.useDate)) ctx.addIssue({ code: "custom", message: "이용 종료일은 시작일 이후로 입력해 주세요.", path: ["useEnd"] });

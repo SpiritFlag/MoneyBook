@@ -8,7 +8,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { z } from "zod";
 import { expenseInputSchema, expenseSchema, type Expense, type ExpenseInput } from "./expense";
 import { assetInputSchema, assetSchema, assetOrderSchema, assetVisibilitySchema, type AssetVisibilityInput, type AssetOrderInput, type AssetInput, type Asset } from "./asset";
-import { operationInputSchema, operationSchema, normalizeTransitOperation, validateOperations, operationPostings, statementRows, statementTotal, newOperation, newRow, type Operation, type OperationInput } from "./operations";
+import { operationInputSchema, operationSchema, normalizeTransitOperation, validateOperations, operationPostings, statementRows, statementRowMatchesExpense, statementTotal, cardAmount, newOperation, newRow, type Operation, type OperationInput } from "./operations";
 import { seedExpenses } from "./seed-expenses";
 import { loanSampleSchema, loanBatchSchema, type LoanSample } from "./loan";
 import { trashEntrySchema, retainedTrash, type TrashEntry } from "./trash";
@@ -131,6 +131,14 @@ export function createBookRepository(storage: BookStorage) {
         book.operations[linked] = { ...book.operations[linked], parentId: "", revision: book.operations[linked].revision + 1, updatedAt: now };
       }
       const record: Expense = { ...input, id, revision: index >= 0 ? expenses[index].revision + 1 : 1, createdAt: index >= 0 ? expenses[index].createdAt : now, updatedAt: now };
+      const previousExpense = expenses[index];
+      if (previousExpense && (previousExpense.installmentMonths || record.installmentMonths) &&
+          (previousExpense.installmentMonths !== record.installmentMonths || previousExpense.paymentMethod !== record.paymentMethod || previousExpense.currency !== record.currency ||
+           toMinor(previousExpense.paidAmount, previousExpense.currency) !== toMinor(record.paidAmount, record.currency) ||
+           previousExpense.paymentKind !== record.paymentKind || cardAmount(previousExpense) !== cardAmount(record)) &&
+          book.operations.some(op => op.kind === "statement" && op.verified && op.selected.some(rowId => statementRowMatchesExpense(rowId, id)))) {
+        throw new RepositoryError("검산된 명세서에 연결된 거래예요. 할부 조건을 바꾸려면 해당 명세서를 먼저 정정해 주세요.", 400);
+      }
       if (index >= 0) expenses[index] = record; else expenses.unshift(record);
       await write(book, persist);
       return expenses;
@@ -206,28 +214,51 @@ export function createBookRepository(storage: BookStorage) {
       if (revision !== null && previous?.kind === "statement" && previous.preWithdrawalCancelled?.length && input.preWithdrawalCancelled === undefined) {
         input = { ...input, preWithdrawalCancelled: previous.preWithdrawalCancelled };
       }
+      if (input.kind === "statement") {
+        if (revision !== null && previous?.installmentAmounts?.length && input.installmentAmounts === undefined) {
+          input = { ...input, installmentAmounts: previous.installmentAmounts };
+        }
+        if (input.verified) {
+          // Keep the principal the user actually verified, including accepted suggestions.
+          const amounts = input.installmentAmounts ?? [];
+          const rows = statementRows(input, book, id);
+          if (input.selected.some(rowId => rowId.startsWith("installment:") && !rows.some(row => row.id === rowId))) {
+            throw new RepositoryError("이번 명세서에 청구할 수 없는 할부 회차가 있어요. 최신 대조 목록을 확인해 주세요.", 400);
+          }
+          const missing = rows.filter(row => row.installmentNumber && row.amount !== null &&
+            input.selected.includes(row.id) && !amounts.some(entry => entry.rowId === row.id));
+          if (missing.length) input = { ...input, installmentAmounts: [...amounts, ...missing.map(row => ({ rowId: row.id, amount: String(row.amount) }))] };
+        }
+      }
       if (previous && revision === null) {
-        if (JSON.stringify(operationInputSchema.parse(previous)) === JSON.stringify(input)) return book.operations;
+        if (JSON.stringify(operationInputSchema.parse(previous)) === JSON.stringify(operationInputSchema.parse(input))) return book.operations;
         throw new RepositoryError("이미 저장된 기록이에요. 목록에서 다시 열어 주세요.", 409);
       }
       if (previous && previous.revision !== revision) throw new RepositoryError("다른 화면에서 수정됐어요. 최신 기록을 다시 열어 주세요.", 409);
       if (previous && previous.kind !== input.kind) throw new RepositoryError("기록 종류는 수정할 수 없어요.", 400);
       if (previous?.parentId || input.parentId) throw new RepositoryError("결제와 연결한 충전은 원래 지출의 수정 화면에서 함께 수정해 주세요.", 400);
       if (input.kind === "cancel" && input.sourceRevision !== undefined && book.expenses.find(e => e.id === input.sourceId)?.revision !== input.sourceRevision) throw new RepositoryError("원지출이 변경됐어요. 최신 거래에서 취소를 다시 입력해 주세요.", 409);
-      if (input.kind === "cancel" && book.operations.some(o => o.kind === "statement" && o.verified && o.preWithdrawalCancelled?.includes(input.sourceId))) throw new RepositoryError("명세서에서 이미 출금 전 매출취소를 반영한 승인이에요.", 400);
-      if (input.kind === "cancel" && input.cancelRoute === "exclude" && book.operations.some(o => o.kind === "statement" && o.verified && o.payment && o.selected.includes(input.sourceId))) throw new RepositoryError("이미 납부한 승인은 납부 후 처리 방식을 선택해 주세요.", 400);
+      const matchesSource = (rowId: string) => statementRowMatchesExpense(rowId, input.sourceId);
+      if (input.kind === "cancel") {
+        const installment = book.expenses.find(expense => expense.id === input.sourceId)?.installmentMonths;
+        const statements = book.operations.filter(op => op.kind === "statement" && op.verified && op.selected.some(matchesSource));
+        if ((!installment || input.cancelRoute === "exclude") && statements.some(op => op.preWithdrawalCancelled?.some(matchesSource))) throw new RepositoryError("명세서에서 이미 출금 전 매출취소를 반영한 승인이에요.", 400);
+        if (input.cancelRoute === "exclude" && statements.some(op => op.payment)) throw new RepositoryError("이미 납부한 승인은 납부 후 처리 방식을 선택해 주세요.", 400);
+        if (installment && input.cancelRoute === "exclude" && statements.length) throw new RepositoryError("이미 청구된 할부 회차의 취소는 해당 명세서에서 출금 전 매출취소로 표시해 주세요.", 400);
+      }
       if (previous?.kind === "cancel" && (previous.sourceId !== input.sourceId || previous.cancelRoute !== input.cancelRoute || previous.cancelScope !== input.cancelScope)) throw new RepositoryError("취소 수정 시 원거래·처리 방식·전액/부분 구분은 바꿀 수 없어요.", 400);
       const now = new Date().toISOString();
       const record: Operation = { ...input, id, revision: previous ? previous.revision + 1 : 1, createdAt: previous?.createdAt ?? now, updatedAt: now };
       if (previous) book.operations[index] = record; else book.operations.push(record);
       if (input.kind === "cancel" && input.cancelRoute === "exclude") {
         // Unpaid statements are adjusted together with the cancellation in one transaction.
-        for (const statement of book.operations.filter(o => o.kind === "statement" && !o.payment && (o.selected.includes(input.sourceId) || o.deferred.includes(input.sourceId)))) {
+        for (const statement of book.operations.filter(o => o.kind === "statement" && !o.payment && (o.selected.some(matchesSource) || o.deferred.some(matchesSource) || o.installmentAmounts?.some(entry => matchesSource(entry.rowId))))) {
           if (input.cancelScope !== "partial") {
-            statement.selected = statement.selected.filter(id => id !== input.sourceId);
-            statement.deferred = statement.deferred.filter(id => id !== input.sourceId);
-            statement.billingDiscounts = statement.billingDiscounts?.filter(d => d.rowId !== input.sourceId);
-            statement.preWithdrawalCancelled = statement.preWithdrawalCancelled?.filter(rowId => rowId !== input.sourceId);
+            statement.selected = statement.selected.filter(id => !matchesSource(id));
+            statement.deferred = statement.deferred.filter(id => !matchesSource(id));
+            statement.billingDiscounts = statement.billingDiscounts?.filter(d => !matchesSource(d.rowId));
+            statement.preWithdrawalCancelled = statement.preWithdrawalCancelled?.filter(rowId => !matchesSource(rowId));
+            statement.installmentAmounts = statement.installmentAmounts?.filter(entry => !matchesSource(entry.rowId));
           }
           if (statement.verified) statement.amount = String(statementTotal(statement, statementRows(statement, book, statement.id)));
           statement.revision++; statement.updatedAt = now;
@@ -305,10 +336,10 @@ export function createBookRepository(storage: BookStorage) {
       const expenses = kind === "expense" ? book.expenses.filter(e => e.id === id) : [];
       const operations = book.operations.filter(o => kind === "expense" ? o.parentId === id : o.id === id);
       const ids = new Set([id, ...operations.map(o => o.id)]);
-      const references = (ref: string) => ids.has(ref) || [...ids].some(key => ref.startsWith(`${key}/`) || ref.startsWith(`transfer:${key}/`) || ref === `operation:${key}` || ref === `cancel:${key}`);
+      const references = (ref: string) => [...ids].some(key => statementRowMatchesExpense(ref, key) || ref.startsWith(`${key}/`) || ref.startsWith(`transfer:${key}/`) || ref === `operation:${key}` || ref === `cancel:${key}`);
       const dependent = book.operations.find(o => !ids.has(o.id) && (
         references(o.sourceId) || references(o.parentId) || o.selected.some(references) || o.deferred.some(references) ||
-        o.allocations.some(a => references(a.targetId)) || o.billingDiscounts?.some(d => references(d.rowId))
+        o.allocations.some(a => references(a.targetId)) || o.billingDiscounts?.some(d => references(d.rowId)) || o.installmentAmounts?.some(d => references(d.rowId))
       ));
       if (dependent) throw new RepositoryError(`‘${dependent.title}’에 연결된 거래예요. 해당 기록의 연결을 수정하거나 먼저 휴지통으로 옮겨 주세요.`, 400);
       const valued = book.expenses.find(e => !ids.has(e.id) && e.valuationSource && references(e.valuationSource));

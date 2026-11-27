@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { cardActivity, statementPaymentSummary } from "./card-activity";
 import type { Card } from "./card";
-import { newExpense, type Expense } from "./expense";
-import { newOperation, newRow, statementRows, type BookData, type Operation, type OperationInput } from "./operations";
+import { expenseInputSchema, newExpense, type Expense } from "./expense";
+import { installmentRowId, newOperation, newRow, statementRows, type BookData, type Operation, type OperationInput } from "./operations";
 import { newAsset } from "./asset";
 
 const date = "2026-10-21";
@@ -76,6 +76,26 @@ test("해외 승인 원통화와 확정 원화액을 구분하고 빈 카드는 
   assert.equal(row.amount, "10");
   assert.equal(row.krwAmount, 14000);
   assert.deepEqual(cardActivity({ ...credit, name: "빈 카드" }, data), []);
+});
+
+test("무이자 할부는 신용카드 원승인 한 건으로 표시하고 월별 청구·납부 횟수를 구분한다", () => {
+  const sale = expense("sale", { paidAmount: "600000", installmentMonths: 3 });
+  const first = operation("first", "statement", { card: credit.name, month: "2026-11", selected: [installmentRowId(sale.id, 1)], verified: true, payment: { date, time: null, amount: "200000", assetId: "bank" } });
+  const second = operation("second", "statement", { card: credit.name, month: "2026-12", selected: [installmentRowId(sale.id, 2)], verified: true });
+  const rows = cardActivity(credit, book([sale], [first, second]));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].amount, "600000");
+  assert.deepEqual(rows[0].installments, { months: 3, billed: 2, paid: 1 });
+  assert.ok(rows[0].statement);
+});
+
+test("할부 개월 수는 원화 확정 전에도 기록할 수 있고 신용카드의 양수 회차만 허용한다", () => {
+  const sale = expense("sale", { installmentMonths: 3 });
+  assert.equal(expenseInputSchema.parse(sale).installmentMonths, 3);
+  assert.ok(expenseInputSchema.safeParse({ ...sale, currency: "USD", krwAmount: null }).success);
+  for (const change of [{ paymentKind: "debit" }, { paidAmount: "2" }, { installmentMonths: 1 }, { installmentMonths: 2.5 }, { currency: "USD", krwAmount: "0" }]) {
+    assert.equal(expenseInputSchema.safeParse({ ...sale, ...change }).success, false);
+  }
 });
 
 test("카드 요약은 명세서 원금과 취소 차감 후 출금을 구분하고 전액 차감 시 납부 대기를 끝낸다", () => {
