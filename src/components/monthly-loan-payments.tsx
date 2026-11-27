@@ -1,12 +1,12 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { loanDate, loanWon } from "@/lib/loan";
 import { todayInSeoul } from "@/lib/date";
-import { loanPaymentMonthSchema, type MonthlyLoanPayments } from "@/lib/monthly-loan-payments";
+import { loanPaymentMonthSchema, type MonthlyLoanPaymentRow, type MonthlyLoanPayments } from "@/lib/monthly-loan-payments";
 import { LoanNav } from "./loan-nav";
 import { LoanPaymentForm } from "./loan-payment-form";
 import { LedgerState } from "./ledger-state";
@@ -17,6 +17,65 @@ async function readMonthlyPayments(url: string): Promise<MonthlyLoanPayments> {
   const body = await response.json();
   if (!response.ok) throw new Error(body.message ?? "월별 납입 현황을 불러오지 못했어요.");
   return body;
+}
+
+function ScheduleRow({ row, selected, onEdit }: {
+  row: MonthlyLoanPaymentRow;
+  selected: string | null;
+  onEdit: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const detailId = useId();
+  const { loan, schedule, payment, existing } = row;
+  const dueDate = schedule.dueDate!;
+  const loanUrl = `/loans/${encodeURIComponent(loan.id)}`;
+  const statusLabel = row.status === "pending" ? "미기록" : row.status === "legacy" ? "기존 납부 이력" : "납입 기록됨";
+  const installment = schedule.displayLabel ?? (schedule.installment === null ? "회차 미확인" : `${schedule.installment}회차`);
+
+  return <>
+    <tr className={`border-t border-border/60 ${row.id === selected ? "bg-secondary/40" : "hover:bg-secondary/15"}`}>
+      <th scope="row" className="w-full max-w-0 py-2 text-left font-normal">
+        <div className="flex items-center gap-0.5">
+          <button type="button" aria-label={`${loan.name} 납입 명세`} aria-expanded={expanded} aria-controls={expanded ? detailId : undefined}
+            className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary focus-visible:outline-primary"
+            onClick={() => setExpanded(!expanded)}>
+            <ChevronDown size={15} aria-hidden="true" className={expanded ? "rotate-180" : ""} />
+          </button>
+          <Link href={loanUrl} title={loan.name} className="min-w-0 truncate font-semibold text-primary hover:underline">{loan.name}</Link>
+        </div>
+      </th>
+      <td><time dateTime={dueDate} aria-label={loanDate(dueDate)} title={loanDate(dueDate)}>
+        <span className="hidden @lg:inline">{loanDate(dueDate)}</span>
+        <span className="@lg:hidden">{Number(dueDate.slice(-2))}일</span>
+      </time></td>
+      <td className="hidden text-right @3xl:table-cell">{loanWon(schedule.principal)}</td>
+      <td className="hidden text-right @3xl:table-cell">{loanWon(schedule.interest + schedule.fee)}</td>
+      <td className="text-right font-semibold">{loanWon(schedule.total)}</td>
+      <td className="hidden text-center @lg:table-cell"><span className={`rounded-full px-2 py-1 text-xs ${row.status === "pending" ? "bg-background text-muted-foreground" : "bg-secondary text-primary"}`}>{statusLabel}</span></td>
+      <td className="hidden text-right @5xl:table-cell">{payment ? loanWon(payment.total) : "—"}</td>
+      <td className="text-right">{row.status === "legacy"
+        ? <Link href={loanUrl} className="inline-flex min-h-8 items-center text-xs text-primary underline">이력 보기</Link>
+        : <Button disabled={selected !== null} variant="secondary" size="sm" aria-label={`${loan.name} ${dueDate} 납입 ${existing ? "수정" : "입력"}`} onClick={onEdit}>{existing ? "수정" : "입력"}</Button>}
+      </td>
+    </tr>
+    {expanded && <tr id={detailId} className="border-t border-border/60 bg-secondary/15">
+      <td colSpan={8} className="whitespace-normal">
+        <div className="px-2 py-4 [overflow-wrap:anywhere]">
+          <p className="font-semibold">{loan.name} <span className="text-xs font-normal text-muted-foreground">· {loan.institution}</span></p>
+          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs @lg:grid-cols-3 @3xl:grid-cols-4">
+            {[
+              ["실행일", loanDate(loan.startDate)], ["최초 대출금", loanWon(loan.originalPrincipal)],
+              ["예정일·회차", `${loanDate(dueDate)} · ${installment}`], ["납입 상태", statusLabel],
+              ["예정 원금", loanWon(schedule.principal)], ["예정 이자", loanWon(schedule.interest)], ["예정 수수료", loanWon(schedule.fee)],
+              ...(payment ? [["실제 납입일", loanDate(payment.date)], ["실제 납입액", loanWon(payment.total)]] : []),
+            ].map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="mt-0.5">{value}</dd></div>)}
+          </dl>
+          {existing && <Link href={`/transactions/${existing.id}`} className="mt-3 inline-block text-xs text-primary underline">출금 상세</Link>}
+          {row.status === "legacy" && <p className="mt-3 text-xs text-muted-foreground">기존 자료 · 원장 미연동</p>}
+        </div>
+      </td>
+    </tr>}
+  </>;
 }
 
 export function MonthlyLoanPaymentBook({ initialMonth }: { initialMonth: string }) {
@@ -61,17 +120,23 @@ export function MonthlyLoanPaymentBook({ initialMonth }: { initialMonth: string 
         ["기록 현황", `${data.totals.paidCount} / ${data.rows.length}건`, "조회 월 전체 기준"],
       ].map(([label, amount, hint]) => <div key={label} className="book-sheet min-w-0 rounded-2xl bg-card p-4 sm:p-5"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-2 break-words text-xl font-semibold text-primary tabular-nums">{amount}</dd><dd className="mt-2 text-xs text-muted-foreground">{hint}</dd></div>)}</dl>
       <p className="mb-4 text-xs leading-6 text-muted-foreground">{month.replace("-", "년 ")}월 예정 원금 {loanWon(data.totals.principal)} · 이자 {loanWon(data.totals.interest)} · 수수료 {loanWon(data.totals.fee)}. 실제 출금일이 다른 달이어도 원래 예정월에 표시해요. 미기록은 장부에 납입 기록이 없다는 뜻이에요.</p>
-      <p className="mb-3 text-xs text-muted-foreground sm:hidden">표를 좌우로 밀면 금액·납입 상태·입력 버튼을 볼 수 있어요.</p>
-      <section aria-label="월별 상환일정과 납입 상태" className="book-sheet overflow-hidden rounded-3xl bg-card">
+      <section aria-label="월별 상환일정과 납입 상태" className="@container book-sheet overflow-hidden rounded-3xl bg-card">
         <div className="flex flex-wrap justify-between gap-2 border-b border-border px-5 py-4"><h2 className="font-semibold">상환일정별 납입</h2><span className="text-sm text-muted-foreground">표시 {visible.length}건 / 전체 {data.rows.length}건</span></div>
-        {visible.length ? <div className="overflow-x-auto"><table className="w-full min-w-[1080px] text-sm"><thead className="bg-secondary/40 text-xs text-muted-foreground"><tr>{["대출", "예정일·회차", "예정 원금", "예정 이자·수수료", "예정 합계", "상태", "실제 출금·납입", "입력·수정"].map(label => <th key={label} scope="col" className="whitespace-nowrap px-4 py-4 text-left font-medium">{label}</th>)}</tr></thead><tbody>{visible.map(row => <tr key={row.id} className={`border-t border-border/60 ${row.id === selected ? "bg-secondary/40" : "hover:bg-secondary/15"}`}>
-          <th scope="row" className="min-w-56 px-4 py-5 text-left align-top font-normal"><span className="text-xs text-muted-foreground">{row.loan.institution}</span><Link href={`/loans/${encodeURIComponent(row.loan.id)}`} className="mt-1 block font-semibold text-primary hover:underline">{row.loan.name}</Link><span className="mt-2 block text-xs leading-5 text-muted-foreground">실행 {loanDate(row.loan.startDate)}<br />최초 {loanWon(row.loan.originalPrincipal)}</span></th>
-          <td className="px-4 py-5 align-top"><span className="whitespace-nowrap">{loanDate(row.schedule.dueDate!)}</span><span className="mt-1 block text-xs text-muted-foreground">{row.schedule.displayLabel ?? (row.schedule.installment === null ? "회차 미확인" : `${row.schedule.installment}회차`)}</span></td>
-          <td className="whitespace-nowrap px-4 py-5 align-top tabular-nums">{loanWon(row.schedule.principal)}</td><td className="whitespace-nowrap px-4 py-5 align-top tabular-nums">{loanWon(row.schedule.interest)}{row.schedule.fee ? <span className="mt-1 block text-xs text-muted-foreground">수수료 {loanWon(row.schedule.fee)}</span> : null}</td><td className="whitespace-nowrap px-4 py-5 align-top font-semibold tabular-nums">{loanWon(row.schedule.total)}</td>
-          <td className="px-4 py-5 align-top"><span className={`inline-block whitespace-nowrap rounded-full px-3 py-1 text-xs ${row.status === "pending" ? "bg-background text-muted-foreground" : "bg-secondary text-primary"}`}>{row.status === "pending" ? "미기록" : row.status === "legacy" ? "기존 납부 이력" : "납입 기록됨"}</span></td>
-          <td className="px-4 py-5 align-top">{row.payment ? <><span className="whitespace-nowrap tabular-nums">{loanWon(row.payment.total)}</span><span className="mt-1 block whitespace-nowrap text-xs text-muted-foreground">{loanDate(row.payment.date)}</span>{row.existing ? <Link className="mt-2 block text-xs text-primary underline" href={`/transactions/${row.existing.id}`}>출금 상세</Link> : <span className="mt-1 block text-xs text-muted-foreground">기존 자료 · 원장 미연동</span>}</> : "—"}</td>
-          <td className="px-4 py-5 align-top">{row.status === "legacy" ? <Link href={`/loans/${encodeURIComponent(row.loan.id)}`} className="whitespace-nowrap text-xs text-primary underline">이력 보기</Link> : <Button disabled={selected !== null} variant="secondary" size="sm" aria-label={`${row.loan.name} ${row.schedule.dueDate} 납입 ${row.existing ? "수정" : "입력"}`} onClick={() => { setSelected(row.id); setSaved(""); }}>{row.existing ? "수정" : "입력"}</Button>}</td>
-        </tr>)}</tbody></table></div> : <p className="p-10 text-center text-sm text-muted-foreground">{data.rows.length ? "선택한 조건에 맞는 일정이 없어요." : "이 달에 등록된 상환일정이 없어요."}</p>}
+        {visible.length ? <table className="w-full text-left text-sm whitespace-nowrap tabular-nums [&_td]:px-1.5 [&_th]:px-1.5 @lg:[&_td]:px-2 @lg:[&_th]:px-2">
+          <thead className="bg-secondary/40 text-xs text-muted-foreground [&_th]:py-3 [&_th]:font-medium">
+            <tr>
+              <th scope="col"><span className="pl-2">대출</span></th>
+              <th scope="col">예정일</th>
+              <th scope="col" className="hidden text-right @3xl:table-cell">예정 원금</th>
+              <th scope="col" className="hidden text-right @3xl:table-cell">예정 이자·수수료</th>
+              <th scope="col" className="text-right">예정 합계</th>
+              <th scope="col" className="hidden text-center @lg:table-cell">상태</th>
+              <th scope="col" className="hidden text-right @5xl:table-cell">실제 납입액</th>
+              <th scope="col" className="text-right">관리</th>
+            </tr>
+          </thead>
+          <tbody>{visible.map(row => <ScheduleRow key={row.id} row={row} selected={selected} onEdit={() => { setSelected(row.id); setSaved(""); }} />)}</tbody>
+        </table> : <p className="p-10 text-center text-sm text-muted-foreground">{data.rows.length ? "선택한 조건에 맞는 일정이 없어요." : "이 달에 등록된 상환일정이 없어요."}</p>}
       </section>
       {data.unknownDateCount ? <p className="mt-4 text-xs text-muted-foreground">예정일을 모르는 일정 {data.unknownDateCount}건은 월별 표에서 제외했어요. 각 대출 상세에서 확인할 수 있어요.</p> : null}
       <p className="mt-3 text-xs leading-6 text-muted-foreground">기존 자료의 납부 이력은 중복 출금 없이 조회해요. 이 화면에서 새로 기록한 납입은 수정할 수 있고, 출금 상세에서 휴지통으로 옮길 수 있어요.</p>
