@@ -55,6 +55,35 @@ test("반복 표는 같은 이름의 별도 계약과 현재·지난달·중단�
   assert.equal(recurringRows([old], "2026-12")[0].previous, undefined);
   assert.equal(recurringRows([old, { ...current, monthlyRecurring: false }], "2026-12").length, 0);
 });
+test("조회월의 실제·예상 결제일순으로 정렬하고 날짜를 알 수 없는 행은 끝에 둔다", () => {
+  const series = (id: string, title: string, paymentDate: string) =>
+    source({ id, title, paymentDate, useDate: paymentDate, useEnd: paymentDate });
+  const previous = series("recorded", "하 구독", "2026-04-25");
+  const recorded = source({ ...recurringDraft(previous, "2026-05"), id: "may-payment", paymentDate: "2026-05-05" });
+  const rows = recurringRows([
+    series("missing-b", "미정", "2026-03-01"),
+    series("tied-b", "나 구독", "2026-04-12"),
+    series("end", "가 구독", "2026-04-30"),
+    previous, recorded,
+    series("early", "하 구독", "2026-04-02"),
+    series("missing-a", "미정", "2026-03-08"),
+    series("tied-a", "나 구독", "2026-04-12"),
+    series("tied-first", "가 구독", "2026-04-12"),
+    series("missing-first", "가 구독", "2026-03-27"),
+  ], "2026-05");
+
+  assert.deepEqual(rows.map(row => [row.id, row.paymentDate]), [
+    ["early", "2026-05-02"],
+    ["recorded", "2026-05-05"],
+    ["tied-first", "2026-05-12"],
+    ["tied-a", "2026-05-12"],
+    ["tied-b", "2026-05-12"],
+    ["end", "2026-05-31"],
+    ["missing-first", null],
+    ["missing-a", null],
+    ["missing-b", null],
+  ]);
+});
 test("저장·재조회로 설정과 명세를 보존하고 동시 중복 기록을 거절한다", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "moneybook-recurring-"));
   try {
@@ -64,15 +93,25 @@ test("저장·재조회로 설정과 명세를 보존하고 동시 중복 기록
     assert.equal(original.recurringSeriesId, "source");
     await repo.save(source(), "source", null);
     const draft = recurringDraft(original, "2026-11");
-    assert.equal((await repo.list()).length, 1);
+    const beforeSave = await repo.list();
+    assert.equal(beforeSave.length, 1);
+    assert.equal(recurringRows(beforeSave, "2026-11")[0].current.length, 0);
     const results = await Promise.allSettled([repo.save(draft, "next-a", null), repo.save(draft, "next-b", null)]);
     assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
     assert.equal(results.filter(r => r.status === "rejected").length, 1);
     const saved = await repo.list();
     assert.equal(saved.length, 2);
-    assert.deepEqual(saved.find(e => e.id !== original.id)?.items, draft.items);
+    const current = saved.find(e => e.id !== original.id)!;
+    assert.deepEqual(current.items, draft.items);
     assert.deepEqual(saved.find(e => e.id === original.id), original);
-    await repo.save(draft, saved.find(e => e.id !== original.id)!.id, null);
+    assert.equal(recurringRows(saved, "2026-11")[0].current[0].id, current.id);
+    assert.equal(recurringRows(saved, "2026-12")[0].current.length, 0);
+    await repo.save(draft, current.id, null);
     assert.equal((await repo.list()).length, 2);
+
+    await repo.moveToTrash("expense", current.id, current.revision);
+    const reopened = recurringRows(await repo.list(), "2026-11")[0];
+    assert.equal(reopened.current.length, 0);
+    assert.equal(reopened.previous?.id, original.id);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

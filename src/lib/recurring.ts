@@ -40,8 +40,16 @@ export function recurringRows(expenses: Expense[], month: string) {
     const current = entries.filter(e => e.paymentDate.slice(0, 7) === month);
     if (!latest.monthlyRecurring && !current.length) return [];
     const previous = entries.find(e => e.monthlyRecurring && e.useKind === "period" && e.paymentDate.slice(0, 7) === previousMonth);
-    return [{ id, latest, current, previous }];
-  }).sort((a, b) => a.latest.title.localeCompare(b.latest.title, "ko"));
+    const paymentDate = current.at(0)?.paymentDate ?? (previous ? moveDate(previous.paymentDate, 1) : null);
+    return [{ id, latest, current, previous, paymentDate }];
+  }).sort((a, b) => {
+    if (a.paymentDate !== b.paymentDate) {
+      if (!a.paymentDate) return 1;
+      if (!b.paymentDate) return -1;
+      return a.paymentDate.localeCompare(b.paymentDate);
+    }
+    return a.latest.title.localeCompare(b.latest.title, "ko") || a.id.localeCompare(b.id);
+  });
 }
 
 // Only an editable input is produced. Opening the form never writes a transaction.
