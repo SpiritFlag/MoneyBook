@@ -1,4 +1,5 @@
 "use client";
+import { ChevronDown } from "lucide-react";
 import { useCurrencies } from "@/lib/use-currencies";
 import { FundingSource } from "./funding-source";
 import { TimeInput } from "./time-input";
@@ -727,84 +728,99 @@ export function StatementEditor({ value, change, book, id }: EditorProps) {
             billingDiscounts: value.billingDiscounts?.filter(d => rowIds.has(d.rowId)), verified: false,
           })}>대조 대상에서 제거</Button>
         </div> : null}
-        {rows.map((row) => (
-          <div
-            key={row.id}
-            className="rounded-xl border border-border bg-card"
-          >
-            <label className="flex items-start gap-3 px-3 py-3 text-foreground @2xl:items-center @2xl:px-4">
-              <input
-                type="checkbox"
-                className="mt-1 size-5 shrink-0 accent-primary @2xl:mt-0"
-                checked={value.selected.includes(row.id)}
-                disabled={row.amount === null}
-                onChange={(e) =>
-                  change({
-                    ...value,
-                    selected: e.target.checked
-                      ? [...value.selected, row.id]
-                      : value.selected.filter((id) => id !== row.id),
-                    deferred: value.deferred.filter((id) => id !== row.id),
-                    verified: false,
-                  })
-                }
-              />
-              <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1 @2xl:grid @2xl:grid-cols-[minmax(0,1fr)_8rem_minmax(12rem,0.85fr)] @2xl:items-center">
-                <span className="w-full min-w-0 @2xl:w-auto">
-                  <strong className="block text-xl leading-snug [overflow-wrap:anywhere]">{row.title}</strong>
-                  {row.carried && <span className="text-sm text-muted-foreground">이전 청구 미확인</span>}
-                </span>
-                <time dateTime={row.date} className="text-lg font-bold whitespace-nowrap tabular-nums">{row.date}</time>
-                <span className="ml-auto flex max-w-full flex-wrap items-baseline justify-end gap-x-2 @2xl:ml-0 @2xl:justify-self-end">
-                  {row.amount === null ? <>
-                    <strong className="text-lg">원화 미확정</strong>
-                    <span className="text-sm text-muted-foreground">검산 제외</span>
-                  </> : <>
-                    {row.amount !== 0 && <span className="text-sm font-medium">{row.amount < 0 ? "취소" : "승인"}</span>}
-                    <strong className="text-2xl leading-tight tabular-nums [overflow-wrap:anywhere]">{formatMinor(row.amount, "KRW")}</strong>
-                  </>}
-                </span>
-              </span>
-            </label>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-b-xl border-t border-border bg-background/45 px-3 py-2 text-sm @2xl:px-4">
-              {row.amount !== null && row.amount > 0 ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                <label className="inline-flex items-center gap-2"><span>청구할인 · 원</span>
-                  <input className="h-9 w-24 rounded-lg border border-input bg-card px-2 text-right text-sm tabular-nums" aria-label={`${row.title} 청구할인 · 원`} inputMode="numeric" maxLength={20} placeholder="0"
-                    value={value.billingDiscounts?.find(d => d.rowId === row.id)?.amount ?? ""}
-                    onChange={e => change({ ...value,
-                      billingDiscounts: [
-                        ...(value.billingDiscounts ?? []).filter(d => d.rowId !== row.id),
-                        ...(e.target.value ? [{ rowId: row.id, amount: e.target.value }] : []),
-                      ], verified: false,
-                    })} />
-                </label>
-                <p className="text-muted-foreground tabular-nums">청구 {formatMinor(row.amount - statementDiscount(value, row.id), "KRW")}</p>
-              </div> : null}
-              <div className="ml-auto flex flex-wrap items-center gap-2">
-                <a className="font-medium text-primary underline-offset-2 hover:underline" href={row.href}>상세</a>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
+        {rows.map(row => {
+          const deferred = value.deferred.includes(row.id);
+          const discount = statementDiscount(value, row.id);
+          return (
+            <div
+              key={row.id}
+              className="relative rounded-xl border border-border bg-card"
+            >
+              <label className="flex items-start gap-3 px-3 py-3 text-foreground @2xl:items-center @2xl:pr-24 @2xl:pl-4">
+                <input
+                  type="checkbox"
+                  className="mt-1 size-5 shrink-0 accent-primary @2xl:mt-0"
+                  checked={value.selected.includes(row.id)}
+                  disabled={row.amount === null}
+                  onChange={(e) =>
                     change({
                       ...value,
-                      deferred: value.deferred.includes(row.id)
-                        ? value.deferred.filter((id) => id !== row.id)
-                        : [...value.deferred, row.id],
-                      selected: value.selected.filter((id) => id !== row.id),
+                      selected: e.target.checked
+                        ? [...value.selected, row.id]
+                        : value.selected.filter((id) => id !== row.id),
+                      deferred: value.deferred.filter((id) => id !== row.id),
                       verified: false,
                     })
                   }
-                >
-                  {value.deferred.includes(row.id)
-                    ? "이월 취소"
-                    : "이번 청구에 없음 → 이월"}
-                </Button>
-              </div>
+                />
+                <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1 @2xl:grid @2xl:grid-cols-[minmax(0,1fr)_8rem_minmax(12rem,0.85fr)] @2xl:items-center">
+                  <span className="w-full min-w-0 pr-16 @2xl:w-auto @2xl:pr-0">
+                    <strong className="block text-xl leading-snug [overflow-wrap:anywhere]">{row.title}</strong>
+                    {(row.carried || deferred || discount > 0) && (
+                      <span className="flex flex-wrap gap-x-3 text-sm text-muted-foreground">
+                        {row.carried && <span>이전 청구 미확인</span>}
+                        {deferred && <span>이번 청구 이월</span>}
+                        {discount > 0 && <span>할인 입력 {formatMinor(discount, "KRW")}</span>}
+                      </span>
+                    )}
+                  </span>
+                  <time dateTime={row.date} className="text-lg font-bold whitespace-nowrap tabular-nums">{row.date}</time>
+                  <span className="ml-auto flex max-w-full flex-wrap items-baseline justify-end gap-x-2 @2xl:ml-0 @2xl:justify-self-end">
+                    {row.amount === null ? <>
+                      <strong className="text-lg">원화 미확정</strong>
+                      <span className="text-sm text-muted-foreground">검산 제외</span>
+                    </> : <>
+                      {row.amount !== 0 && <span className="text-sm font-medium">{row.amount < 0 ? "취소" : "승인"}</span>}
+                      <strong className="text-2xl leading-tight tabular-nums [overflow-wrap:anywhere]">{formatMinor(row.amount, "KRW")}</strong>
+                    </>}
+                  </span>
+                </span>
+              </label>
+              <details className="group">
+                <summary aria-label={`${row.title} ${row.date} 상세`} className="absolute top-2 right-2 inline-flex min-h-9 cursor-pointer list-none items-center gap-1 rounded-lg px-2 text-sm font-semibold text-primary hover:bg-secondary focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
+                  상세 <ChevronDown size={16} aria-hidden="true" className="group-open:rotate-180" />
+                </summary>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-b-xl border-t border-border bg-background/45 px-3 py-2 text-sm @2xl:px-4">
+                  {row.amount !== null && row.amount > 0 ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                    <label className="inline-flex items-center gap-2"><span>청구할인 · 원</span>
+                      <input className="h-9 w-24 rounded-lg border border-input bg-card px-2 text-right text-sm tabular-nums" aria-label={`${row.title} 청구할인 · 원`} inputMode="numeric" maxLength={20} placeholder="0"
+                        value={value.billingDiscounts?.find(d => d.rowId === row.id)?.amount ?? ""}
+                        onChange={e => change({ ...value,
+                          billingDiscounts: [
+                            ...(value.billingDiscounts ?? []).filter(d => d.rowId !== row.id),
+                            ...(e.target.value ? [{ rowId: row.id, amount: e.target.value }] : []),
+                          ], verified: false,
+                        })} />
+                    </label>
+                    <p className="text-muted-foreground tabular-nums">청구 {formatMinor(row.amount - discount, "KRW")}</p>
+                  </div> : null}
+                  <div className="ml-auto flex flex-wrap items-center gap-2">
+                    <a className="font-medium text-primary underline-offset-2 hover:underline" href={row.href}>원거래 보기</a>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        change({
+                          ...value,
+                          deferred: deferred
+                            ? value.deferred.filter((id) => id !== row.id)
+                            : [...value.deferred, row.id],
+                          selected: value.selected.filter((id) => id !== row.id),
+                          verified: false,
+                        })
+                      }
+                    >
+                      {deferred
+                        ? "이월 취소"
+                        : "이번 청구에 없음 → 이월"}
+                    </Button>
+                  </div>
+                </div>
+              </details>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
       <p className="rounded-xl bg-secondary/50 p-4 text-sm">
         체크한 항목 − 청구할인 + 연회비 {formatMinor(sum, "KRW")} · 명세서 차이{" "}
