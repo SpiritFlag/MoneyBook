@@ -5,6 +5,7 @@ export const currencies = {
   USD: { label: "미국 달러 · USD", unit: "USD", digits: 2 },
   EUR: { label: "유로 · EUR", unit: "EUR", digits: 2 },
   JPY: { label: "일본 엔 · JPY", unit: "JPY", digits: 0 },
+  MYR: { label: "말레이시아 링깃 · MYR", unit: "MYR", digits: 2 },
   MCASH: { label: "M캐시", unit: "M캐시", digits: 0 },
   RC: { label: "로얄 크리스탈", unit: "RC", digits: 0 },
 } as const;
@@ -17,10 +18,11 @@ export function currencyInfo(currency: Currency, definitions: readonly GameCurre
   const definition = definitions.find(d => d.code === currency);
   const name = definition?.name ?? base.label;
   const unit = definition?.unit ?? base.unit;
-  return { label: name === unit ? name : `${name} · ${unit}`, unit, digits: base.digits };
+  return { label: name === unit || name.endsWith(` · ${unit}`) ? name : `${name} · ${unit}`, unit, digits: base.digits };
 }
 export const gameCurrencyInputSchema = z.object({
-  code: currencySchema.refine(v => v === "MCASH" || v === "RC" || isCustomCurrency(v), "게임 재화만 정의할 수 있어요."),
+  // MYR was previously accepted as a custom code. Keep existing definitions readable and editable.
+  code: currencySchema.refine(v => v === "MCASH" || v === "RC" || v === "MYR" || isCustomCurrency(v), "게임 재화만 정의할 수 있어요."),
   name: z.string().trim().min(1, "게임 재화 명칭을 입력해 주세요.").max(60).optional(),
   unit: z.string().trim().min(1, "표시 약어를 입력해 주세요.").max(20).optional(),
   fixedRate: z.string().regex(/^\d{1,9}(?:\.\d{1,8})?$/, "고정 환율은 정수 9자리·소수 8자리까지 입력해 주세요."),

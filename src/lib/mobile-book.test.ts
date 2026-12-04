@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { newAsset } from "./asset";
+import { currencyOptions } from "./currency";
+import { newExpense, receiptSummary, toMinor } from "./expense";
 import { createBookRepository, storedSchema } from "./expense-repository";
 import { exampleLoan } from "./loan-sample";
 import { mobileAsset, mobileCard, mobileDay, mobileDraftSchema, mobileLoanPayments, mobileMonth, mobileOperationDefaults, mobileRecord, mobileSearch, mobileSection, saveMobileDraft, trashMobileRecord } from "./mobile-book";
@@ -487,4 +489,48 @@ test("native search uses the same collection filters as the web", async () => {
   assert.deepEqual(mobileSearch(data.book(), "거래", "", "", "operations").rows.map(row => row.id), [incomeId]);
   assert.equal(mobileSearch(data.book(), "거래", "", "").rows.length, 2);
   assert.equal(mobileSearch(data.book(), "거래", "", "", "all").rows.length, 2);
+});
+
+test("말레이시아 링깃을 웹과 모바일 통화 목록에 제공하고 소수 둘째 자리까지 저장한다", async () => {
+  const data = setup();
+  const date = "2026-12-04";
+  const name = "말레이시아 링깃 · MYR";
+  assert.deepEqual(currencyOptions().MYR, { label: name, unit: "MYR", digits: 2 });
+
+  await data.repository.saveAsset({
+    ...newAsset(date), name: "링깃 현금", kind: "cash", currency: "MYR", openingBalance: "100.42",
+  }, "ringgit", null);
+  const input = {
+    ...newExpense(date), title: "식사", paymentKind: "cash" as const, paymentMethod: "링깃 현금",
+    assetId: "ringgit", currency: "MYR", paidAmount: "27.25", receiptCurrency: "MYR",
+    items: [{ id: "meal", name: "식사", unitPrice: "27.25", quantity: 1, discounts: [] }],
+  };
+  await data.repository.save(input, "meal-expense", null);
+
+  const book = data.book();
+  const day = mobileDay(book, date, new Date("2026-12-04T03:00:00Z"));
+  assert.deepEqual(day.currencies.find(currency => currency.id === "MYR"), {
+    id: "MYR", name, unit: "MYR", digits: 2, fixedRate: null,
+  });
+  assert.equal(receiptSummary(book.expenses[0]).sum, 2725);
+  assert.equal(day.rows[0].amount, "27.25 MYR");
+  assert.equal(mobileAsset(book, "ringgit", date).asset.balance, "73.17 MYR");
+  assert.equal(toMinor("27.251", "MYR"), null);
+});
+
+test("이전에 등록한 MYR 재화는 읽고 수정할 수 있지만 새 재화로 등록하지 않는다", async () => {
+  let book = storedSchema.parse({
+    version: 1, expenses: [], gameCurrencies: [{ code: "MYR", name: "기존 재화", fixedRate: "1", revision: 1 }],
+  });
+  const repo = createBookRepository({
+    async read() { return structuredClone(book); },
+    transact(operation) {
+      return operation(structuredClone(book), async value => { book = storedSchema.parse(value); });
+    },
+  });
+  assert.equal((await repo.listGameCurrencies())[0].name, "기존 재화");
+  const updated = await repo.saveGameCurrency({ code: "MYR", name: "수정한 재화", fixedRate: "1" }, 1);
+  assert.equal(updated[0].name, "수정한 재화");
+  assert.equal(updated[0].revision, 2);
+  await assert.rejects(setup().repository.saveGameCurrency({ code: "MYR", fixedRate: "1" }, null), { status: 400 });
 });
