@@ -1,0 +1,125 @@
+package work.spiritflag.moneybook.ui
+
+import android.graphics.Bitmap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+class MoneyBookAppTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @Test
+    fun readsAssetHistoryAndResumesRecordingFromTheMainNavigation() {
+        val date = "2026-12-04"
+        val account = AssetSummary("account", "생활비 계좌", "원", "128,900원", 128900, 0, "account")
+        val lunch = LedgerRow("lunch", "점심 식사", "12:30 · 식비", "8,500원", "expense", "expense")
+        val grocery = LedgerRow(
+            "grocery", "마트 장보기", "15:45 · 생활비 계좌", "-21,100원", "expense", "expense",
+            after = "128,900원",
+            date = date,
+        )
+        val day = DayData(
+            date = date,
+            total = "15,650원",
+            pending = 0,
+            rows = listOf(
+                LedgerRow("coffee", "아침 커피", "08:40 · 식비", "3,800원", "expense", "expense"),
+                lunch,
+                LedgerRow("book", "서점", "14:20 · 취미", "3,350원", "expense", "expense"),
+            ),
+            assets = listOf(
+                account,
+                AssetSummary("travel", "여행 통장", "원", "355,000원", 355000, 0, "account"),
+                AssetSummary("transit", "교통카드", "원", "18,450원", 18450, 0, "transport"),
+            ),
+            choices = listOf(PaymentChoice("asset:account", account.name, "asset", "KRW", account.id)),
+            categories = listOf(CategoryChoice("food", "식비")),
+        )
+        var state by mutableStateOf(AppState(date = date, signedIn = true, day = day))
+        val actions = AppActions(
+            signIn = {},
+            signOut = {},
+            selectDate = { state = state.copy(date = it) },
+            refreshDay = {},
+            search = { state = state.copy(query = it, searchRows = listOf(lunch)) },
+            openAsset = { id ->
+                assertEquals(account.id, id)
+                state = state.copy(assetId = id, asset = AssetData(account, listOf(grocery)))
+            },
+            closeAsset = { state = state.copy(assetId = null, asset = null) },
+            openRecord = {},
+            closeRecord = {},
+            openEditor = { kind ->
+                val draft = state.draft ?: ExpenseDraft("fixture-draft", date = date, kind = kind)
+                state = state.copy(editorOpen = true, draft = draft)
+            },
+            editRecord = {},
+            editDraft = { state = state.copy(draft = it) },
+            closeEditor = { state = state.copy(editorOpen = false) },
+            discardDraft = { state = state.copy(editorOpen = false, draft = null) },
+            saveDraft = {},
+        )
+        compose.setContent { MoneyBookApp(state, actions) }
+
+        compose.onNodeWithText(lunch.title).assertIsDisplayed()
+        saveScreenshot("ledger")
+
+        compose.onNodeWithText("자산").performClick()
+        compose.onNodeWithText(account.name).performClick()
+        compose.onNodeWithText(grocery.title).assertIsDisplayed()
+        saveScreenshot("asset")
+        compose.onNodeWithText("잔액 대조").performClick()
+        compose.onNode(hasSetTextAction() and hasText("실제 잔액")).performTextInput("130900")
+        compose.onNodeWithText("실제 − 장부  +2,000 원").assertIsDisplayed()
+        compose.onNodeWithContentDescription("뒤로").performClick()
+
+        compose.onNodeWithText("기록").performClick()
+        compose.onNodeWithText("지출 기록").assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasText("금액")).performTextInput("2700")
+        val title = compose.onNode(hasSetTextAction() and hasText("거래명"))
+        title.performTextInput("우유")
+        compose.onNodeWithContentDescription("뒤로").performClick()
+
+        compose.onNodeWithText("이어서 쓰기").performClick()
+        title.assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasText("우유")).assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasText("2700")).assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals("우유", state.draft?.title)
+            assertEquals("2700", state.draft?.amount)
+        }
+        saveScreenshot("draft")
+    }
+
+    private fun saveScreenshot(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("moneybookScreenshots") != "true") return
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        try {
+            File(instrumentation.targetContext.cacheDir, "moneybook-$name.png")
+                .outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+}

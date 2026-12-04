@@ -12,6 +12,24 @@
 - 따뜻한 종이색·세이지·초록, 부드러운 그림자와 호버 밝기 변화를 유지한다. PC는 고정 탐색, 모바일은 접을 수 있는 전체 메뉴와 한 열 입력을 사용한다.
 
 ## 화면과 코드 구성
+### Android
+
+- [독립 Android 모듈](android/app/build.gradle.kts)은 Kotlin과 Jetpack Compose Material 3를 사용한다. DayBook의 내비게이션·카드 스타일을 참고하고 MoneyBook의 기존 아이콘과 색상을 사용한다. API 26 이상을 지원한다.
+- [모바일 API](src/app/api/mobile/route.ts)는 Clerk Android 세션 토큰으로 계정을 결정한다. 장부일, 월간 소비, 검색, 자산 원장, 거래 상세와 관련 기록 조회는 기존 서버 함수가 계산한다. 기본 지출·수입·이체는 공통 저장소의 검증과 수정 revision을 사용하며 휴지통 이동도 같은 저장 경로를 사용한다.
+- 기기 내부의 자동 백업 제외 저장소에 서버와 Clerk 계정별 초안을 원자적으로 보관한다. 서버 전송 전에 거래 ID와 정확한 입력을 기기에 저장한다. 응답이 끊기면 같은 거래 ID와 입력으로 재시도한다. 서버가 성공을 확인할 때 초안을 정리한다. 자산 화면의 실제 잔액 입력은 현재 장부 잔액과의 비교용이다.
+- 카드 청구명세서 편집과 검산은 웹에 있다. 앱에서 기존 카드 청구, 교통, 정산, 템플릿과 대출 내역을 조회한다.
+
+빌드하려면 JDK 17 이상과 Android SDK 37.1을 준비한다. Android 디렉터리에서 Gradle 속성으로 대상 HTTPS 주소와 대상 Clerk 인스턴스의 공개 키를 전달한다. Gradle 속성 대신 환경 변수 MONEYBOOK_BASE_URL, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY를 사용할 수 있다. URL과 Clerk 키를 짝으로 선택한다.
+
+~~~powershell
+cd android
+.\gradlew.bat :app:assembleDebug -PmoneyBookBaseUrl=https://dev.moneybook.spiritflag.work -PmoneyBookClerkPublishableKey=$env:NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+~~~
+
+Clerk Android Hosted Auth에는 사용하는 앱 패키지와 콜백을 등록한다. 디버그 패키지는 work.spiritflag.moneybook.debug이고 콜백은 clerk://work.spiritflag.moneybook.debug.callback이다. 릴리즈 패키지는 work.spiritflag.moneybook이고 콜백은 clerk://work.spiritflag.moneybook.callback이다. 개발 도메인은 운영 장부와 연결되므로 쓰기 검증은 격리된 계정·장부에서 진행한다.
+
+
+### 웹
 
 - `book-navigation.ts`는 내역 검색을 포함한 주요 메뉴와 하위 경로의 소속을 정의한다. `BookNav`는 장부·돈의 흐름·기록 정리 그룹과 모바일 전체 메뉴를, `BookSectionNav`는 목록 화면의 하위 탭을 렌더링한다. 기존 경로는 유지하며 상세·입력에는 기존 돌아가기 흐름을 사용한다. 대출의 하위 메뉴는 기존 `LoanNav`가 담당한다.
 - 공통 기록하기는 지출 입력으로 바로 이동하며 펼침 메뉴에서 수입·이동·교통·템플릿을 선택한다. 일일 화면의 지출 기록 버튼은 조회 날짜를 계속 전달한다. 지출 입력 순서는 실제 결제 → 결제수단·날짜와 연결 충전 → 상품 명세 → 본인 부담 → 메모다. 명세 편집·저장 계산은 변경하지 않는다.

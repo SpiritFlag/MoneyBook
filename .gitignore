@@ -17,6 +17,8 @@ playwright-report/
 
 # Local databases and backups; SQL migrations remain versioned
 data/
+!/android/app/src/main/java/work/spiritflag/moneybook/data/
+!/android/app/src/androidTest/java/work/spiritflag/moneybook/data/
 backups/
 moneybook-backups/
 *.dump
