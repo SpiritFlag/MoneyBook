@@ -5,7 +5,12 @@ import { transportOptions } from "@/lib/transit-options";
 import styles from "./transit-journey.module.css";
 
 function routeStyle(vehicle: TransitVehicle): CSSProperties {
-  return { "--route-color": transportOptions[vehicle.group]?.find(option => option.name === vehicle.route)?.color ?? "#537761" } as CSSProperties;
+  const option = transportOptions[vehicle.group]?.find(option => option.name === vehicle.route);
+  return {
+    "--route-color": option?.color ?? "#537761",
+    "--route-badge-background": option?.textColor ? option.color : undefined,
+    "--route-text-color": option?.textColor,
+  } as CSSProperties;
 }
 
 function JourneyStop({ tap, label, charged = true, first = false, last = false, connects = false }: {
