@@ -58,7 +58,9 @@ internal fun MovementRows(
             }
             if (!toll) OperationField("수령량", row.optString("received"), numeric = true, enabled = enabled) { edit { put("received", it) } }
             OperationField("날짜", row.optString("date"), enabled = enabled) { edit { put("date", it) } }
-            OperationField("시각 (선택)", row.text("time"), enabled = enabled) { edit { putNullable("time", it) } }
+            NativeTimeField("시각 (선택)", row.text("time").ifBlank { null }, enabled, allowSeconds = true) {
+                edit { putNullable("time", it.orEmpty()) }
+            }
             if (!toll) {
                 TextButton(onClick = { exchange = !exchange }) { Text(if (exchange) "환전·할인 접기" else "환전·할인") }
                 if (exchange) {
@@ -144,7 +146,9 @@ internal fun JourneyFields(value: JSONObject, assets: List<Pair<String, String>>
             OperationSelect("출발 자산", funding.optString("fromId"), assets, enabled) { edit("fromId", it) }
             OperationField("충전 금액", funding.optString("amount"), numeric = true, enabled = enabled) { edit("amount", it) }
             OperationField("충전 날짜", funding.optString("date"), enabled = enabled) { edit("date", it) }
-            OperationField("시각 (선택)", funding.text("time"), enabled = enabled) { edit("time", it) }
+            NativeTimeField("시각 (선택)", funding.text("time").ifBlank { null }, enabled, allowSeconds = true) {
+                edit("time", it.orEmpty())
+            }
         }
         OperationField("실제 출금일 (다르면 입력)", value.text("transitPaymentDate"), enabled = enabled) { text ->
             change { if (text.isBlank()) remove("transitPaymentDate") else put("transitPaymentDate", text) }
@@ -165,12 +169,19 @@ private fun JourneyVehicle(value: JSONObject, enabled: Boolean, change: (JSONObj
 @Composable
 private fun JourneyTap(label: String, value: JSONObject, enabled: Boolean, change: (JSONObject) -> Unit) {
     Text(label)
-    val fields = listOf("place" to "정류소·역", "time" to "시각", "base" to "기본 운임", "distance" to "거리 요금",
-        "special" to "특별요금", "cause" to "특별요금 사유")
-    fields.forEach { (key, name) ->
-        OperationField(name, value.text(key), numeric = key in setOf("base", "distance", "special"), enabled = enabled) { text ->
-            val updated = JSONObject(value.toString())
-            change(if (key == "time") updated.putNullable(key, text) else updated.put(key, text))
+    OperationField("정류소·역", value.text("place"), enabled = enabled) { text ->
+        change(JSONObject(value.toString()).put("place", text))
+    }
+    NativeTimeField("$label 시각", value.text("time").ifBlank { null }, enabled, allowSeconds = true) { time ->
+        change(JSONObject(value.toString()).putNullable("time", time.orEmpty()))
+    }
+    val fares = listOf("base" to "기본 운임", "distance" to "거리 요금", "special" to "특별요금")
+    fares.forEach { (key, name) ->
+        OperationField(name, value.text(key), numeric = true, enabled = enabled) { text ->
+            change(JSONObject(value.toString()).put(key, text))
         }
+    }
+    OperationField("특별요금 사유", value.text("cause"), enabled = enabled) { text ->
+        change(JSONObject(value.toString()).put("cause", text))
     }
 }

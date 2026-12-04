@@ -60,7 +60,7 @@ internal fun NativeTaskEditor(state: AppState, actions: AppActions) {
                         .mapNotNull { choice -> choice.assetId?.let { it to choice.name } }
                     OperationSelect("출금 계좌", value.optString("assetId"), accounts, enabled) { set("assetId", it) }
                     OperationField("실제 출금일", value.optString("date"), enabled = enabled, placeholder = "YYYY-MM-DD") { set("date", it) }
-                    OperationField("시각 (선택)", value.text("time"), enabled = enabled, placeholder = "HH:mm") { set("time", it) }
+                    NativeTimeField("시각 (선택)", value.text("time").ifBlank { null }, enabled) { set("time", it.orEmpty()) }
                     OperationField("원금", value.optString("principal"), numeric = true, enabled = enabled) { set("principal", it) }
                     OperationField("이자", value.optString("interest"), numeric = true, enabled = enabled) { set("interest", it) }
                     OperationField("수수료", value.optString("fee"), numeric = true, enabled = enabled) { set("fee", it) }

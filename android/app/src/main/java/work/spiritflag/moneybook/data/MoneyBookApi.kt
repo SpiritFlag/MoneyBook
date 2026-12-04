@@ -275,7 +275,7 @@ internal class MoneyBookApi(
 
     private fun won(amount: Long) = String.format(java.util.Locale.KOREA, "%,d원", amount)
 
-    fun prepareSave(draft: ExpenseDraft): String {
+    fun prepareSave(draft: ExpenseDraft, normalizeTimes: Boolean = true): String {
         val body = if (draft.operationJson != null) {
             val data = JSONObject(draft.operationJson)
             JSONObject().put("kind", draft.kind).put("id", draft.id).apply {
@@ -320,6 +320,7 @@ internal class MoneyBookApi(
                 }
             }
         }
+        if (normalizeTimes) body.normalizeDraftTimes()
         return body.toString()
     }
 

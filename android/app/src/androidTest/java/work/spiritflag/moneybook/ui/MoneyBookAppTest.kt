@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -127,6 +128,26 @@ class MoneyBookAppTest {
             assertEquals("2700", state.draft?.amount)
         }
         saveScreenshot("draft")
+    }
+
+    @Test
+    fun timeFieldAcceptsFourDigitsAndCanBeCleared() {
+        var time by mutableStateOf<String?>(null)
+        compose.setContent {
+            MoneyTheme {
+                NativeTimeField("결제 시각 (선택)", time, enabled = true) { time = it }
+            }
+        }
+
+        val field = compose.onNode(hasSetTextAction() and hasText("결제 시각 (선택)"))
+        field.performTextInput("1704")
+        compose.onNode(hasSetTextAction() and hasText("1704")).assertIsDisplayed()
+        compose.runOnIdle { assertEquals("17:04", time) }
+
+        compose.onNodeWithContentDescription("시각 지우기").performClick()
+        compose.runOnIdle { assertNull(time) }
+        field.performTextInput("07")
+        compose.runOnIdle { assertEquals("07", time) }
     }
 
     private fun saveScreenshot(name: String) {

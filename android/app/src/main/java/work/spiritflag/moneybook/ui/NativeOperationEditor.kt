@@ -121,8 +121,8 @@ internal fun NativeOperationEditor(state: AppState, actions: AppActions) {
                             }
                         }
                     }
-                    if (kind != "transit") OperationField("시각", value.text("time"), enabled = enabled, placeholder = "HH:mm") { text ->
-                        change { putNullable("time", text) }
+                    if (kind != "transit") NativeTimeField("시각 (선택)", value.text("time").ifBlank { null }, enabled, allowSeconds = true) { text ->
+                        change { putNullable("time", text.orEmpty()) }
                     }
                     if (kind in setOf("income", "recovery")) OperationSelect("통화", value.optString("currency"), currencies, enabled) { text ->
                         change { put("currency", text); put("assetId", "") }
@@ -264,7 +264,7 @@ private fun OperationPayment(
             OperationSelect("계좌 선택", value.optString("assetId"), accounts, enabled) { field("assetId", it) }
             OperationField("실제 금액", value.optString("amount"), numeric = true, enabled = enabled) { field("amount", it) }
             OperationField("입출금일", value.optString("date"), enabled = enabled) { field("date", it) }
-            OperationField("시각 (선택)", value.text("time"), enabled = enabled) { field("time", it) }
+            NativeTimeField("시각 (선택)", value.text("time").ifBlank { null }, enabled, allowSeconds = true) { field("time", it.orEmpty()) }
         }
     }
 }

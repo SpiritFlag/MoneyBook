@@ -22,8 +22,8 @@ android {
         applicationId = "work.spiritflag.moneybook"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.3.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "MONEYBOOK_BASE_URL", quotedConfig(moneyBookBaseUrl.get()))
         buildConfigField("String", "CLERK_PUBLISHABLE_KEY", quotedConfig(moneyBookClerkKey.get()))

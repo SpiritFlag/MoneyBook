@@ -1,13 +1,10 @@
 package work.spiritflag.moneybook.ui
 
-import android.app.TimePickerDialog
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -22,14 +19,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
-import java.time.LocalTime
-import java.util.Locale
 
 internal fun ExpenseDraft.details() = expenseDetails ?: ExpenseDetailsDraft(useDate = date, useTime = time)
 
@@ -82,24 +76,6 @@ internal fun ExpenseDraft.detailsProblem(currency: CurrencyChoice, card: Boolean
 }
 
 private val ratePattern = Regex("""\d{1,9}(\.\d{1,8})?""")
-
-@Composable
-internal fun NativeTimeField(label: String, time: String?, enabled: Boolean, update: (String?) -> Unit) {
-    val context = LocalContext.current
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) {
-            ChoiceField(label, time, enabled, Glyph.Calendar) {
-                val initial = time?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: LocalTime.now()
-                TimePickerDialog(context, { _, hour, minute ->
-                    update(String.format(Locale.ROOT, "%02d:%02d", hour, minute))
-                }, initial.hour, initial.minute, true).show()
-            }
-        }
-        if (time != null && enabled) IconButton(onClick = { update(null) }) {
-            LineIcon(Glyph.Close, label = "$label 지우기")
-        }
-    }
-}
 
 @Composable
 private fun ToggleLine(label: String, selected: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {

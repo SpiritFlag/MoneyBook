@@ -546,7 +546,7 @@ internal class BookController(
 
     private fun queueDraft(source: MoneyBookApi, draft: ExpenseDraft, attempted: Boolean = false): QueuedChange {
         val recordId = draftRecordId(draft)
-        val payload = source.prepareSave(draft.copy(id = recordId))
+        val payload = source.prepareSave(draft.copy(id = recordId), normalizeTimes = !attempted)
         return QueuedChange(UUID.randomUUID().toString(), recordId, draftRecordKind(draft),
             draft.title.ifBlank { "이름 없는 기록" }, draft.date, "POST", payload,
             draftJson = draft.toJson().toString(), attempted = attempted)
