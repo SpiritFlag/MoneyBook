@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { createBookRepository, storedSchema, type Book } from "./expense-repository";
 import { currencyInfo, currencyOptions, gameCurrencyInputSchema } from "./currency";
 import { newAsset, assetPosition } from "./asset";
-import { newExpense, formatMoney, toMinor } from "./expense";
+import { newExpense, formatMoney, receiptSummary, toMinor } from "./expense";
 import { newOperation, newRow, operationPostings, statementRows, consumptionRecords } from "./operations";
 
 const date = "2026-10-19";
 const cardId = "c952eb9c-61bc-4687-9245-db467ea023f5";
-function fixture() {
-  let book: Book = storedSchema.parse({ version: 1, expenses: [], assets: [], operations: [] });
+function fixture(gameCurrencies: Book["gameCurrencies"] = []) {
+  let book: Book = storedSchema.parse({ version: 1, expenses: [], assets: [], operations: [], gameCurrencies });
   const repo = createBookRepository({ read: async () => structuredClone(book), transact: async fn => fn(structuredClone(book), async next => { book = structuredClone(next); }) });
   return { repo, read: () => book };
 }
@@ -122,4 +122,37 @@ test("게임 재화 명칭과 약어 수정은 기존 연결·잔액·과거 환
     assert.equal(gameCurrencyInputSchema.safeParse({ code, name: "  ", unit: "GC", fixedRate: "10" }).success, false);
     assert.equal(gameCurrencyInputSchema.safeParse({ code, name: "재화", unit: " ", fixedRate: "10" }).success, false);
   }
+});
+
+test("링깃은 기본 통화이며 지출·명세·자산이 소수 둘째 자리까지 계산된다", async () => {
+  const { repo, read } = fixture();
+  const ringgit = { label: "말레이시아 링깃 · MYR", unit: "MYR", digits: 2 };
+  assert.deepEqual(currencyOptions().MYR, ringgit);
+  assert.deepEqual(currencyInfo("MYR"), ringgit);
+
+  await repo.saveAsset({
+    ...newAsset(date), name: "링깃 현금", kind: "cash", currency: "MYR", openingBalance: "100.42",
+  }, "ringgit", null);
+  await repo.save({
+    ...newExpense(date), title: "식사", paymentKind: "cash", paymentMethod: "링깃 현금",
+    assetId: "ringgit", currency: "MYR", paidAmount: "27.25", receiptCurrency: "MYR",
+    items: [{ id: "meal", name: "식사", unitPrice: "27.25", quantity: 1, discounts: [] }],
+  }, "meal-expense", null);
+
+  const { expenses, assets } = storedSchema.parse(read());
+  assert.equal(receiptSummary(expenses[0]).sum, 2725);
+  assert.equal(formatMoney(expenses[0].paidAmount, expenses[0].currency), "27.25 MYR");
+  assert.equal(assetPosition(assets[0], expenses, date).balance, 7317);
+  assert.equal(toMinor("27.251", "MYR"), null);
+});
+
+test("기존 MYR 재화 정의는 읽고 수정할 수 있으며 신규 MYR 재화는 등록할 수 없다", async () => {
+  const { repo, read } = fixture([{ code: "MYR", name: "기존 재화", fixedRate: "1", revision: 1 }]);
+  assert.equal((await repo.listGameCurrencies())[0].name, "기존 재화");
+
+  const updated = await repo.saveGameCurrency({ code: "MYR", name: "수정한 재화", fixedRate: "1" }, 1);
+  assert.equal(updated[0].name, "수정한 재화");
+  assert.equal(updated[0].revision, 2);
+  assert.deepEqual(storedSchema.parse(read()).gameCurrencies, updated);
+  await assert.rejects(fixture().repo.saveGameCurrency({ code: "MYR", fixedRate: "1" }, null), { status: 400 });
 });

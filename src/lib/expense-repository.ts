@@ -338,6 +338,7 @@ export function createBookRepository(storage: BookStorage) {
     return enqueue(async (book, persist) => {
       const value = gameCurrencyInputSchema.parse(input);
       const previous = book.gameCurrencies.find(c => c.code === value.code);
+      if (!previous && value.code === "MYR") throw new RepositoryError("게임 재화만 정의할 수 있어요.", 400);
       if (previous && revision === null && previous.fixedRate === value.fixedRate && (value.name === undefined || value.name === previous.name) && (value.unit === undefined || value.unit === previous.unit)) return book.gameCurrencies;
       if ((previous?.revision ?? null) !== revision) throw new RepositoryError("재화 정의가 바뀌었어요. 최신 내용을 다시 열어 주세요.", 409);
       const record = { ...previous, ...value, revision: (previous?.revision ?? 0) + 1 };
