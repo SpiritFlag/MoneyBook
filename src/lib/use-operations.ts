@@ -1,4 +1,5 @@
 "use client";
+import { bookFetch } from "./android-book";
 import { useCurrencies } from "./use-currencies";
 import { useCards } from "./use-cards";
 import useSWR from "swr";
@@ -7,7 +8,7 @@ import { useExpenses } from "./use-expenses";
 import type { Operation, OperationInput } from "./operations";
 export const operationsKey = "/api/operations";
 async function fetchOperations(url: string): Promise<Operation[]> {
-  const response = await fetch(url, { cache: "no-store" });
+  const response = await bookFetch(url, { cache: "no-store" });
   const body = await response.json();
   if (!response.ok)
     throw new Error(body.message ?? "연결 기록을 읽지 못했어요.");
@@ -52,12 +53,12 @@ export async function saveOperation(
   operation: OperationInput,
   revision?: number,
 ): Promise<Operation[]> {
-  const response = await fetch(operationsKey, {
+  const response = await bookFetch(operationsKey, {
     method: revision ? "PUT" : "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id, operation, revision }),
   });
   const body = await response.json();
-  if (!response.ok) throw new Error(body.message ?? "저장하지 못했어요.");
+  if (!response.ok) throw Object.assign(new Error(body.message ?? "저장하지 못했어요."), { status: response.status });
   return body;
 }

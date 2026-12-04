@@ -1,4 +1,5 @@
 "use client";
+import { bookFetch } from "@/lib/android-book";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -13,7 +14,7 @@ import { LedgerState } from "./ledger-state";
 import { Button } from "./ui/button";
 
 async function readMonthlyPayments(url: string): Promise<MonthlyLoanPayments> {
-  const response = await fetch(url, { cache: "no-store" });
+  const response = await bookFetch(url, { cache: "no-store" });
   const body = await response.json();
   if (!response.ok) throw new Error(body.message ?? "월별 납입 현황을 불러오지 못했어요.");
   return body;

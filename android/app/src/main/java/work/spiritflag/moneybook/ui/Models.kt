@@ -136,4 +136,5 @@ data class AppActions(
     val openCollection: (String) -> Unit = {},
     val closeCollection: () -> Unit = {},
     val trashRecord: ((RecordDetail) -> Unit)? = null,
+    val openFullBook: ((String) -> Unit)? = null,
 )

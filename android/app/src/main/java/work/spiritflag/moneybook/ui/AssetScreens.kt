@@ -1,6 +1,7 @@
 package work.spiritflag.moneybook.ui
 
 import androidx.compose.foundation.BorderStroke
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +57,9 @@ internal fun AssetsPage(state: AppState, actions: AppActions) {
         }
         if (day != null) {
             item { OtherRecords(actions.openCollection) }
+            actions.openFullBook?.let { open ->
+                item { TextButton(onClick = { open("/assets") }) { Text("전체 자산 관리") } }
+            }
             if (day.assets.isEmpty()) item { StatusCard("등록된 자산이 없어요") }
             items(day.assets, key = { it.id }) { asset -> AssetTile(asset) { actions.openAsset(asset.id) } }
         } else if (state.dayError != null) {
@@ -184,7 +188,23 @@ internal fun RecordPage(state: AppState, actions: AppActions) {
     var confirmTrash by rememberSaveable(detail?.row?.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         ReaderHeader("거래 상세", close = actions.closeRecord) {
-            detail?.draft?.let { editing ->
+            val open = actions.openFullBook
+            if (detail != null && open != null) {
+                val id = Uri.encode(detail.row.id)
+                val path = when (detail.row.kind) {
+                    "expense" -> "/transactions/$id"
+                    "operation" -> "/records/$id"
+                    "loan" -> "/loans/$id"
+                    else -> null
+                }
+                path?.let {
+                    val editable = detail.draft != null
+                    TextButton(
+                        onClick = { open(if (editable) "$it/edit" else it) },
+                        enabled = !state.recordBusy,
+                    ) { Text(if (editable) "수정" else "전체 보기") }
+                }
+            } else detail?.draft?.let { editing ->
                 TextButton(onClick = { actions.editRecord(editing) }, enabled = !state.recordBusy) { Text("수정") }
             }
         }

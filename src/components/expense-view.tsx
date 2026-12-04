@@ -17,7 +17,7 @@ export function ExpenseView({ id, edit = false }: { id: string; edit?: boolean }
   const { currencyInfo, formatMoney, formatMinor } = useCurrencies();
   const { data: book, error, retry } = useBook();
   const query = useSearchParams();
-  if (!book || error) return <LedgerState error={error} retry={retry} />;
+  if (!book || (error && !edit)) return <LedgerState error={error} retry={retry} />;
   const item = book.expenses.find(entry => entry.id === id);
   if (!item) return <div className="book-sheet rounded-3xl bg-card p-10"><h1 className="text-xl font-bold">거래를 찾을 수 없어요</h1><Link className="mt-5 block text-primary" href="/">일일 내역으로</Link></div>;
   if (edit && item.loanPayment) return <div className="book-sheet rounded-3xl bg-card p-8"><p>대출에 연결된 원리금 납입이에요.</p><Link className="mt-4 block text-primary" href={`/loans/${encodeURIComponent(item.loanPayment.loanId)}?payment=${id}`}>대출 상세에서 납입 수정 →</Link></div>;

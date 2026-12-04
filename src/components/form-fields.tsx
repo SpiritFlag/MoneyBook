@@ -10,3 +10,11 @@ export function FormSection({ number, title, description, children }: { number: 
     {children}
   </section>;
 }
+
+export function EditorDraftNotice({ pending, storageFailed }: { pending: boolean; storageFailed: boolean }) {
+  if (!pending && !storageFailed) return null;
+  return <div role="status" className="space-y-2 rounded-xl bg-amber-50 p-3 text-sm leading-6 text-amber-900">
+    {pending ? <p>저장 결과를 확인하지 못했어요. 같은 요청으로 다시 확인할 수 있어요.</p> : null}
+    {storageFailed ? <p>이 기기에 초안을 보관할 수 없어요. 화면을 나가기 전에 저장해 주세요.</p> : null}
+  </div>;
+}

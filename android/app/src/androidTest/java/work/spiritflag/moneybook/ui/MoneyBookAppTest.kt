@@ -79,7 +79,8 @@ class MoneyBookAppTest {
             discardDraft = { state = state.copy(editorOpen = false, draft = null) },
             saveDraft = {},
         )
-        compose.setContent { MoneyBookApp(state, actions) }
+        var openFullBook by mutableStateOf<((String) -> Unit)?>(null)
+        compose.setContent { MoneyBookApp(state, actions.copy(openFullBook = openFullBook)) }
 
         compose.onNodeWithText(lunch.title).assertIsDisplayed()
         saveScreenshot("ledger")
@@ -109,6 +110,14 @@ class MoneyBookAppTest {
             assertEquals("2700", state.draft?.amount)
         }
         saveScreenshot("draft")
+
+        var openedPath: String? = null
+        compose.runOnIdle {
+            actions.discardDraft()
+            openFullBook = { openedPath = it }
+        }
+        compose.onNodeWithText("기록").performClick()
+        compose.runOnIdle { assertEquals("/transactions/new?date=$date", openedPath) }
     }
 
     private fun saveScreenshot(name: String) {

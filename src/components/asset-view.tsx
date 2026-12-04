@@ -42,7 +42,7 @@ export function AssetView({ id, today, edit = false }: { id: string; today: stri
     if (shifted.getUTCFullYear() >= 1900 && shifted.getUTCFullYear() <= 9999) selectMonth(shifted.toISOString().slice(0, 7));
   }
   const error = assets.error ?? expenses.error ?? operations.error;
-  if (!assets.data || !expenses.data || !operations.data || error) return <LedgerState error={error} retry={() => { void assets.mutate(); void expenses.mutate(); void operations.mutate(); }} />;
+  if (!assets.data || !expenses.data || !operations.data || (error && !edit)) return <LedgerState error={error} retry={() => { void assets.mutate(); void expenses.mutate(); void operations.mutate(); }} />;
   const asset = assets.data.find((entry) => entry.id === id);
   if (!asset) return <div className="rounded-3xl bg-card p-10"><h1 className="text-xl font-bold">자산을 찾을 수 없어요</h1><Link href="/assets" className="mt-4 block text-primary">자산 현황으로</Link></div>;
   const postings = operationPostings(operations.data, assets.data);

@@ -96,6 +96,13 @@ internal class BookController(
         accountError = if (account.configured) null else "이 빌드에 장부 주소와 Clerk 공개 키를 설정해 주세요.",
     )
 
+    val workspaceAccount: String? get() = owner?.takeIf { account.owner == it }
+
+    suspend fun workspaceToken(expectedOwner: String, refresh: Boolean): String? {
+        if (workspaceAccount != expectedOwner || !model.value.signedIn) return null
+        return account.token(expectedOwner, refresh)
+    }
+
     fun refreshIfStale() {
         if (!model.value.signedIn || dayWork?.isActive == true) return
         if (System.currentTimeMillis() - lastRefresh < 20_000) return

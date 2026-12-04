@@ -121,7 +121,11 @@ private fun BookContent(state: AppState, actions: AppActions) {
                     pending = state.draft != null,
                     openLedger = { assetTab = false },
                     openAssets = { assetTab = true },
-                    record = { actions.openEditor("expense") },
+                    record = {
+                        val open = actions.openFullBook
+                        if (state.draft != null || open == null) actions.openEditor("expense")
+                        else open("/transactions/new?date=${state.date}")
+                    },
                 )
             }
         }

@@ -8,7 +8,7 @@ import { ArrowLeft, Check, Save } from "lucide-react";
 import { useSWRConfig } from "swr";
 import { Button } from "@/components/ui/button";
 import { DemoNotice } from "@/components/ledger-state";
-import { Field, FormSection } from "@/components/form-fields";
+import { EditorDraftNotice, Field, FormSection } from "@/components/form-fields";
 import { ReceiptEditor } from "@/components/receipt-editor";
 import { ReceiptSummary } from "@/components/receipt-summary";
 import { changeExpenseDate, changeExpenseTime, followsPaymentDate, followsPaymentTime, categories, expenseInputSchema, newExpense, consumptionKrw, consumptionMinor, hasLoanPrincipal, toMinor, type Currency, type Expense, type ExpenseInput } from "@/lib/expense";
@@ -21,8 +21,10 @@ import { ExpenseConnections } from "./expense-connections";
 import { TopupEditor } from "./topup-editor";
 import { operationsKey } from "@/lib/use-operations";
 import { ledgerKey, saveExpense } from "@/lib/use-expenses";
+import { useEditorDraft } from "@/lib/use-editor-draft";
+import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 
-export function ExpenseForm({ date, existing, initialAsset, initialDraft, hasVerifiedBill = false }: { date: string; existing?: Expense; initialAsset?: Asset; initialDraft?: ExpenseInput; hasVerifiedBill?: boolean }) {
+export function ExpenseForm({ date, existing, initialAsset, initialDraft, hasVerifiedBill = false, draftScope }: { date: string; existing?: Expense; initialAsset?: Asset; initialDraft?: ExpenseInput; hasVerifiedBill?: boolean; draftScope?: string }) {
   const currencyDefinitions = useCurrencies();
   const { currencyInfo, formatMoney, formatMinor } = currencyDefinitions;
   const currencies = currencyDefinitions.options;
@@ -30,16 +32,19 @@ export function ExpenseForm({ date, existing, initialAsset, initialDraft, hasVer
   const router = useRouter();
   const assets = useAssets();
   const cards = useCards();
-  const [draft, setValue] = useState<ExpenseInput>(() => existing ? structuredClone(existing) : initialDraft ? structuredClone(initialDraft) : initialAsset ? { ...newExpense(date), assetId: initialAsset.id, paymentKind: initialAsset.kind, paymentMethod: initialAsset.name, currency: initialAsset.currency, receiptCurrency: initialAsset.currency } : newExpense(date));
+  const editorDraft = useEditorDraft<ExpenseInput>(
+    JSON.stringify(["expense", existing?.id ?? null, existing ? null : draftScope ?? date]),
+    () => existing ? structuredClone(existing) : initialDraft ? structuredClone(initialDraft) : initialAsset ? { ...newExpense(date), assetId: initialAsset.id, paymentKind: initialAsset.kind, paymentMethod: initialAsset.name, currency: initialAsset.currency, receiptCurrency: initialAsset.currency } : newExpense(date),
+    existing,
+  );
+  const draft = editorDraft.value;
   const value = expenseWithAvailableAssets(draft, assets.data ?? [], cards.data ?? [], existing);
   const paymentAssets = (assets.data ?? []).filter(asset => asset.currency === value.currency && availableForEntry(asset, value.assetId));
   const paymentCards = (cards.data ?? []).filter(card => card.kind === "debit" && assets.data?.some(asset => asset.id === card.assetId && asset.currency === value.currency && (!asset.hidden || card.id === value.debitCardId)));
-  const [revision] = useState(existing?.revision);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [dirty, setDirty] = useState(false);
   const submitting = useRef(false);
-  const requestId = useRef(existing?.id ?? "");
+  useUnsavedChanges(editorDraft.dirty && editorDraft.storageFailed && !busy);
   const errorRef = useRef<HTMLDivElement>(null);
   function change(next: ExpenseInput) {
     if (next.paymentKind !== "card" && next.installmentMonths !== undefined) next = { ...next, installmentMonths: undefined };
@@ -51,7 +56,9 @@ export function ExpenseForm({ date, existing, initialAsset, initialDraft, hasVer
       const won = amount === null ? null : valueInWon(amount, next.currency, definition.fixedRate);
       next = { ...next, krwAmount: won === null ? null : String(won), valuationRate: definition.fixedRate, valuationSource: "재화 고정 환율" };
     }
-    setValue(next); setDirty(true); setError(""); }
+    editorDraft.update(next);
+    setError("");
+  }
   function field<K extends keyof ExpenseInput>(key: K, next: ExpenseInput[K]) {
     if ((key === "time" || key === "useTime") && (typeof next === "string" || next === null)) {
       change(changeExpenseTime(value, key, next));
@@ -59,22 +66,14 @@ export function ExpenseForm({ date, existing, initialAsset, initialDraft, hasVer
       change((key === "paymentDate" || key === "useDate") && typeof next === "string" ? changeExpenseDate(value, key, next) : { ...value, [key]: next });
     }
   }
-  useEffect(() => {
-    if (!dirty) return;
-    const guard = (event: BeforeUnloadEvent) => { event.preventDefault(); };
-    const guardLink = (event: MouseEvent) => {
-      const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
-      if (link && !link.getAttribute("href")?.startsWith("#") && !window.confirm("저장하지 않은 입력이 있어요. 입력을 버리고 이동할까요?")) {
-        event.preventDefault(); event.stopPropagation();
-      }
-    };
-    window.addEventListener("beforeunload", guard);
-    document.addEventListener("click", guardLink, true);
-    return () => { window.removeEventListener("beforeunload", guard); document.removeEventListener("click", guardLink, true); };
-  }, [dirty]);
   useEffect(() => { if (error) errorRef.current?.focus(); }, [error]);
   function cancel() {
-    if (!dirty || window.confirm("저장하지 않은 입력이 있어요. 입력을 버리고 돌아갈까요?")) router.push(existing ? `/transactions/${existing.id}` : `/?date=${date}`);
+    if (busy) return;
+    if (!editorDraft.pending) {
+      if (editorDraft.dirty && !window.confirm("작성 중인 초안을 버리고 돌아갈까요?")) return;
+      editorDraft.discard();
+    }
+    router.push(existing ? `/transactions/${existing.id}` : `/?date=${date}`);
   }
   const card = value.paymentKind === "card";
   const installmentTermsLocked = hasVerifiedBill && existing?.installmentMonths !== undefined;
@@ -85,20 +84,28 @@ export function ExpenseForm({ date, existing, initialAsset, initialDraft, hasVer
     <form noValidate onSubmit={async (event) => {
       event.preventDefault();
       if (submitting.current) return;
-      const parsed = expenseInputSchema.safeParse(value);
-      if (!parsed.success) { setError(parsed.error.issues.map((issue) => issue.message).filter((message, index, all) => all.indexOf(message) === index).slice(0, 4).join(" ")); return; }
-      submitting.current = true; setBusy(true); setError("");
-      if (!requestId.current) requestId.current = crypto.randomUUID();
+      let attempt = editorDraft.pending;
+      if (!attempt) {
+        const parsed = expenseInputSchema.safeParse(value);
+        if (!parsed.success) { setError([...new Set(parsed.error.issues.map((issue) => issue.message))].slice(0, 4).join(" ")); return; }
+        attempt = editorDraft.begin(parsed.data);
+      }
+      submitting.current = true;
+      setBusy(true);
+      setError("");
       try {
-        await mutate(ledgerKey, saveExpense(requestId.current, parsed.data, revision), { revalidate: false, populateCache: true });
-        await mutate(operationsKey);
-        setDirty(false);
-        router.push(`/transactions/${requestId.current}?saved=1`);
-      } catch (cause) { setError(cause instanceof Error ? cause.message : "저장하지 못했어요."); }
+        await mutate(ledgerKey, saveExpense(attempt.id, attempt.payload, attempt.revision), { revalidate: false, populateCache: true });
+        editorDraft.complete(attempt);
+        void mutate(operationsKey).catch(() => {});
+        router.push(`/transactions/${attempt.id}?saved=1`);
+      } catch (cause) {
+        editorDraft.reject(attempt, cause);
+        setError(cause instanceof Error ? cause.message : "저장하지 못했어요.");
+      }
       finally { submitting.current = false; setBusy(false); }
     }}>
       <fieldset disabled={busy} className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_17rem]">
-        <div className="min-w-0 space-y-5">
+        <fieldset disabled={Boolean(editorDraft.pending)} className="min-w-0 space-y-5">
           <FormSection number="01" title="실제 결제">
             <div className="mb-6 flex flex-wrap gap-2">{(["once", "period"] as const).map((kind) => <Button type="button" key={kind} variant={value.useKind === kind ? "secondary" : "ghost"} aria-pressed={value.useKind === kind} onClick={() => change({ ...value, useKind: kind, ...(kind === "once" && value.useKind === "period" ? { useTime: value.time, useTimeFollowsPayment: true } : {}) })}>{value.useKind === kind ? <Check size={14} /> : null}{kind === "once" ? "일회성 이용" : "기간형 이용"}</Button>)}</div>
             {value.useKind === "period" ? <label className="mb-5 flex items-center gap-2 text-sm"><input type="checkbox" checked={value.monthlyRecurring ?? false} onChange={e => field("monthlyRecurring", e.target.checked)} />매월 반복<span className="text-xs text-muted-foreground">반복 거래 관리에 표시해요</span></label> : null}
@@ -139,7 +146,7 @@ export function ExpenseForm({ date, existing, initialAsset, initialDraft, hasVer
             {value.useKind === "period" ? <div className="mt-5"><Field label="월간 소비 반영"><select className="form-control" value={value.allocation} onChange={(e) => field("allocation", e.target.value as ExpenseInput["allocation"])}><option value="start">시작월에 전액</option><option value="period-months">이용 시작일 기준으로 매월 균등 배분</option><option value="annual">연간 결제 · 12개월 배분</option></select></Field><p className="mt-3 text-xs leading-5 text-muted-foreground">기간형 이용은 월간 정기지출에 반영해요. {value.allocation === "period-months" && "매달 이용 시작일과 같은 날짜까지 이용하면 그달도 포함해요. 해당 날짜가 없는 달만 말일을 기준으로 해요. "}{value.allocation !== "start" && "원 단위 나머지는 첫 달에 더해요."}</p></div> : null}
           </FormSection>
           {!card && assets.data ? <TopupEditor value={value} change={change} assets={assets.data} cards={cards.data ?? []} fixedRate={fixedCurrency?.fixedRate} /> : null}
-          <FormSection number="03" title="상품과 명세" description="확인한 내용만 채워도 괜찮아요. 할인은 해당 상품 아래에, 전체 할인·가산은 따로 기록해요."><ReceiptEditor value={value} onChange={change} disabled={busy} /></FormSection>
+          <FormSection number="03" title="상품과 명세" description="확인한 내용만 채워도 괜찮아요. 할인은 해당 상품 아래에, 전체 할인·가산은 따로 기록해요."><ReceiptEditor value={value} onChange={change} disabled={busy || Boolean(editorDraft.pending)} /></FormSection>
           <FormSection number="04" title="내가 부담한 금액">
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={value.shared} onChange={(e) => change({ ...value, shared: e.target.checked, ownAmount: e.target.checked ? value.ownAmount ?? (value.paidAmount || "0") : null })} />다른 사람과 비용을 나눴어요</label>
             {value.shared ? <div className="mt-4"><Field label="본인 부담액" hint="결제 전체액은 유지하고 내 몫만 소비로 반영해요."><input className="form-control" inputMode="decimal" value={value.ownAmount ?? ""} onChange={(e) => field("ownAmount", e.target.value)} /></Field></div> : null}
@@ -147,13 +154,14 @@ export function ExpenseForm({ date, existing, initialAsset, initialDraft, hasVer
           </FormSection>
           <ExpenseConnections value={value} change={change} id={existing?.id} />
           <FormSection number="05" title="메모"><Field label="기억해 둘 내용 (선택)"><textarea lang="ko" inputMode="text" className="form-control min-h-24 resize-y" maxLength={2000} placeholder="영수증에서 확인할 내용이나 거래의 맥락을 남겨보세요." value={value.memo} onChange={(e) => field("memo", e.target.value)} /></Field></FormSection>
-        </div>
+        </fieldset>
         <aside className="min-w-0 xl:sticky xl:top-7 xl:self-start">
           <div className="daily-summary rounded-3xl p-6">{hasLoanPrincipal(value) ? <p className="mb-4 text-xs leading-6 text-primary">대출 원금은 소비에서 제외해요. 이자는 대출 이외의 카테고리로 기록해 주세요.</p> : null}<h2 className="text-sm font-semibold">저장 전 확인</h2><dl className="mt-5 space-y-4"><div><dt className="text-xs text-muted-foreground">실제 결제</dt><dd className="mt-1 break-words text-2xl font-semibold tabular-nums">{formatMoney(value.paidAmount || "0", value.currency)}</dd></div><div><dt className="text-xs text-muted-foreground">내 소비</dt><dd className="mt-1 break-words text-xl font-semibold text-primary tabular-nums">{formatMinor(consumptionMinor(value), value.currency)}</dd></div></dl>{value.currency !== "KRW" ? <p className="mt-3 text-xs text-muted-foreground">{personalKrw === null ? "원화 미확정 · 원화 합계에서 분리" : `원화 소비 ${formatMinor(personalKrw, "KRW")}`}</p> : null}<p className="mt-4 text-xs leading-5 text-muted-foreground">{value.useKind === "period" ? "월간 정기지출에 반영" : `${value.useDate ? bookDate(value.useDate, value.useTime) : "이용일 미입력"} 소비에 반영 · 05시 기준`}</p></div>
           <div className="mt-4"><ReceiptSummary expense={value} /></div>
           <div ref={errorRef} tabIndex={-1} role={error ? "alert" : undefined} className={error ? "mt-4 rounded-xl bg-red-50 p-4 text-sm leading-6 text-destructive" : ""}>{error}</div>
-          <Button type="submit" size="lg" disabled={busy} className="mt-5 w-full"><Save size={16} />{busy ? "저장 중…" : existing ? "수정 저장" : "저장하고 상세 보기"}</Button>
-          <Button type="button" variant="ghost" className="mt-2 w-full" onClick={cancel}>취소</Button>
+          <div className="mt-4"><EditorDraftNotice pending={Boolean(editorDraft.pending) && !busy} storageFailed={editorDraft.storageFailed} /></div>
+          <Button type="submit" size="lg" disabled={busy} className="mt-5 w-full"><Save size={16} />{busy ? "저장 중…" : editorDraft.pending ? "저장 결과 다시 확인" : existing ? "수정 저장" : "저장하고 상세 보기"}</Button>
+          <Button type="button" variant="ghost" className="mt-2 w-full" onClick={cancel}>{editorDraft.pending ? "돌아가기" : "취소"}</Button>
           <p className="mt-3 text-center text-xs leading-5 text-muted-foreground">로그인한 계정의 장부에 저장돼요.</p>
         </aside>
       </fieldset>

@@ -1,4 +1,5 @@
 "use client";
+import { useAndroidBook } from "@/lib/android-book";
 import { useCurrencies } from "@/lib/use-currencies";
 import Link from "next/link";
 import { parseDateQuery } from "@/lib/date";
@@ -25,6 +26,7 @@ import { assetLedger, signedMinor } from "@/lib/asset";
 import { statementPaymentSummary } from "@/lib/card-activity";
 import { toMinor } from "@/lib/expense";
 import { CardList } from "./card-list";
+import { StatementPaymentForm } from "./statement-payment-form";
 import { TrashButton } from "./trash-button";
 import { OperationForm } from "./operation-form";
 import { TransitJourney } from "./transit-journey";
@@ -81,6 +83,7 @@ export function FinanceBook({
   const { formatMoney, formatMinor } = useCurrencies();
   const { data: book, error, retry } = useBook();
   const config = sections[section];
+  const android = useAndroidBook();
   if (!book || error) return <LedgerState error={error} retry={retry} />;
   const records = (section === "income" ? incomeOperations(book.operations) : book.operations)
     .filter((o) => (config.kinds as readonly string[]).includes(o.kind))
@@ -100,11 +103,11 @@ export function FinanceBook({
         </p>
         <h1 className="text-3xl font-bold">{config.title}</h1>
         <p className="mt-3 text-sm leading-6 text-muted-foreground">
-          {config.description}
+          {android && section === "cards" ? "카드 승인과 이미 기록한 명세서를 확인하고 실제 납부를 연결해요." : config.description}
         </p>
         <div className="mt-5 flex flex-wrap gap-2">
           {section === "cards" ? <Button asChild><Link href="/cards/new">카드 추가</Link></Button> : null}
-          {config.kinds.map((kind) => (
+          {config.kinds.filter((kind) => !android || kind !== "statement").map((kind) => (
             <Button
               key={kind}
               asChild
@@ -219,7 +222,7 @@ export function FinanceBook({
                     <p className="text-xs text-muted-foreground">
                       {operationLabels[o.kind]} · {o.date}{o.kind === "income" ? ` · ${incomeCategories[o.incomeCategory].label}${o.incomeCategory === "loan" ? " · 수입 제외" : ""}` : ""}
                       {o.kind === "statement"
-                        ? ` · ${o.verified ? statementPaymentSummary(o, book).status : "임시저장 · 대조 이어하기"}`
+                        ? ` · ${o.verified ? statementPaymentSummary(o, book).status : android ? "임시저장 · 웹에서 대조" : "임시저장 · 대조 이어하기"}`
                         : ""}
                     </p>
                     <p className="mt-2 break-words font-semibold">{o.title}</p>
@@ -265,21 +268,35 @@ export function RecordPage({
 }) {
   const { currencyInfo, formatMoney, formatMinor } = useCurrencies();
   const query = useSearchParams();
+  const android = useAndroidBook();
   const { data: book, error, retry } = useBook();
-  if (!book || error) return <LedgerState error={error} retry={retry} />;
+  if (!book || (error && id && !edit)) return <LedgerState error={error} retry={retry} />;
   if (!id) {
     const kind = query.get("kind") ?? "transfer";
-    if (!(kind in operationLabels)) return <p>알 수 없는 기록 종류예요.</p>;
-    const statementCard = kind === "statement" && query.get("card") ? book.cards?.find(card => card.id === query.get("card") && card.kind !== "debit") : undefined;
-    if (kind === "statement" && query.get("card") && !statementCard) return <p>신용카드를 찾을 수 없어요. <Link href="/cards">카드 관리로</Link></p>;
+    if (android && kind === "statement") return (
+      <div className="rounded-3xl bg-card p-8">
+        <p>카드 명세서 작성과 대조는 웹에서 할 수 있어요.</p>
+        <Link className="mt-4 inline-block text-primary" href="/cards">카드 관리로 →</Link>
+      </div>
+    );
+    if (!Object.hasOwn(operationLabels, kind)) return <p>알 수 없는 기록 종류예요.</p>;
+    const requestedDate = parseDateQuery(query.get("date"));
+    const source = query.get("source");
+    const card = query.get("card");
+    const start = query.get("start");
+    const end = query.get("end");
+    const scope = JSON.stringify([kind, source, card, start, end, requestedDate]);
+    const statementCard = kind === "statement" && card ? book.cards?.find(entry => entry.id === card && entry.kind !== "debit") : undefined;
+    if (kind === "statement" && card && !statementCard) return <p>신용카드를 찾을 수 없어요. <Link href="/cards">카드 관리로</Link></p>;
     return (
       <OperationForm
-        key={`${kind}/${query.get("source")}/${query.get("card")}/${query.get("start")}/${query.get("end")}`}
+        key={scope}
+        draftScope={scope}
         kind={kind as OperationKind}
-        date={parseDateQuery(query.get("date")) ?? today}
+        date={requestedDate ?? today}
         book={book}
-        source={query.get("source") ?? ""}
-        initialStatement={statementCard ? { card: statementCard.name, start: parseDateQuery(query.get("start")), end: parseDateQuery(query.get("end")) } : undefined}
+        source={source ?? ""}
+        initialStatement={statementCard ? { card: statementCard.name, start: parseDateQuery(start), end: parseDateQuery(end) } : undefined}
       />
     );
   }
@@ -290,6 +307,7 @@ export function RecordPage({
         기록을 찾을 수 없어요. <Link href="/">장부로</Link>
       </p>
     );
+  const statementInApp = android && op.kind === "statement";
   if (edit && op.parentId)
     return (
       <div className="rounded-3xl bg-card p-8">
@@ -302,7 +320,7 @@ export function RecordPage({
         </Link>
       </div>
     );
-  if (edit)
+  if (edit && !statementInApp)
     return (
       <OperationForm
         key={id}
@@ -326,11 +344,11 @@ export function RecordPage({
         >
           ← {sections[sectionFor(op.kind) as Section].title}
         </Link>
-        <Button asChild variant="secondary">
+        {!statementInApp ? <Button asChild variant="secondary">
           <Link href={`/records/${id}/edit`}>기록 수정</Link>
-        </Button>
+        </Button> : null}
       </header>
-      <div className="mb-6">{op.parentId ? <Link className="text-sm text-primary" href={`/transactions/${op.parentId}`}>연결된 지출에서 함께 삭제 →</Link> : <TrashButton kind="operation" id={op.id} revision={op.revision} title={op.title} />}</div>
+      {!statementInApp ? <div className="mb-6">{op.parentId ? <Link className="text-sm text-primary" href={`/transactions/${op.parentId}`}>연결된 지출에서 함께 삭제 →</Link> : <TrashButton kind="operation" id={op.id} revision={op.revision} title={op.title} />}</div> : null}
       {query.get("saved") ? (
         <p
           role="status"
@@ -484,7 +502,10 @@ export function RecordPage({
                 <div><dt className="text-muted-foreground">출금 전 매출취소</dt><dd className="mt-1 font-semibold">− {formatMinor(settlement.cancelledAmount, "KRW")}</dd></div>
                 <div><dt className="text-muted-foreground">{settlement.withdrawalLabel}</dt><dd className="mt-1 font-bold text-primary">{settlement.withdrawalAmount === null ? "미확정" : formatMinor(settlement.withdrawalAmount, "KRW")}</dd></div>
               </dl> : null}
-              {!op.verified ? <Button asChild variant="outline" className="mt-4"><Link href={`/records/${op.id}/edit`}>대조 이어하기</Link></Button> : null}
+              {!op.verified ? statementInApp
+                ? <p className="mt-4 text-sm text-muted-foreground">웹에서 명세서 대조를 이어서 할 수 있어요.</p>
+                : <Button asChild variant="outline" className="mt-4"><Link href={`/records/${op.id}/edit`}>대조 이어하기</Link></Button> : null}
+              {statementInApp && op.verified ? <StatementPaymentForm key={op.revision} statement={op} book={book} /> : null}
               <ul className="mt-4 space-y-2">
                 {historyRows
                   .filter(

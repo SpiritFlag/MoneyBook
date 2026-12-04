@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
+import { useAndroidBook } from "@/lib/android-book";
 import type { Card } from "@/lib/card";
 import { cardActivity, cardStatements, statementPaymentSummary } from "@/lib/card-activity";
 import { parseDateQuery } from "@/lib/date";
@@ -20,6 +21,7 @@ export function CardActivityPage({ id, today }: { id: string; today: string }) {
 }
 
 export function CardActivityView({ card, book, today }: { card: Card; book: BookData; today: string }) {
+  const android = useAndroidBook();
   const { formatMoney, formatMinor } = useCurrencies();
   const [start, setStart] = useState(""), [end, setEnd] = useState("");
   const invalid = !!((start && !parseDateQuery(start)) || (end && !parseDateQuery(end)) || (start && end && start > end));
@@ -35,12 +37,12 @@ export function CardActivityView({ card, book, today }: { card: Card; book: Book
       <Link href="/cards" className="text-sm text-muted-foreground">← 카드 관리로</Link>
       <p className="mt-5 text-xs text-muted-foreground">{card.kind === "debit" ? "체크카드" : "신용카드"}{card.issuer ? ` · ${card.issuer}` : ""}</p>
       <h1 className="mt-2 break-words text-3xl font-bold">{card.name} · {card.kind === "debit" ? "결제" : "승인"}내역</h1>
-      <p className="mt-3 text-sm leading-6 text-muted-foreground">{card.kind === "debit" ? "실제 결제일 기준으로 지출과 카드 충전을 모아 봐요." : "1차로 승인내역을 확인하고 빠진 거래를 채운 뒤, 명세서에서 청구할인과 총액을 2차 대조하세요."}</p>
+      <p className="mt-3 text-sm leading-6 text-muted-foreground">{card.kind === "debit" ? "실제 결제일 기준으로 지출과 카드 충전을 모아 봐요." : android ? "카드 승인 내역을 확인하고 빠진 거래를 기록할 수 있어요." : "1차로 승인내역을 확인하고 빠진 거래를 채운 뒤, 명세서에서 청구할인과 총액을 2차 대조하세요."}</p>
       <div className="mt-5 flex flex-wrap gap-2">
         {!hiddenAccount && <Button asChild><Link href={`/transactions/new?card=${card.id}&date=${today}`}>빠진 거래 기록</Link></Button>}
-        {card.kind !== "debit" ? <Button asChild variant="secondary"><Link aria-disabled={invalid} onClick={e => { if (invalid) e.preventDefault(); }} href={draft ? `/records/${draft.id}/edit` : `/records/new?${statementQuery}`}>{draft ? "임시저장 명세서 2차 대조 →" : "명세서 2차 대조 →"}</Link></Button> : null}
+        {card.kind !== "debit" && !android ? <Button asChild variant="secondary"><Link aria-disabled={invalid} onClick={e => { if (invalid) e.preventDefault(); }} href={draft ? `/records/${draft.id}/edit` : `/records/new?${statementQuery}`}>{draft ? "임시저장 명세서 2차 대조 →" : "명세서 2차 대조 →"}</Link></Button> : null}
       </div>
-      {card.kind !== "debit" && draft ? <p className="mt-3 text-xs leading-6 text-muted-foreground">진행 중인 {draft.month} 명세서는 저장한 이용기간({draft.start} ~ {draft.end})으로 이어서 열어요.</p> : null}
+      {card.kind !== "debit" && draft && !android ? <p className="mt-3 text-xs leading-6 text-muted-foreground">진행 중인 {draft.month} 명세서는 저장한 이용기간({draft.start} ~ {draft.end})으로 이어서 열어요.</p> : null}
     </header>
     <section className="book-sheet rounded-3xl bg-card p-5 sm:p-7">
       <h2 className="font-semibold">{card.kind === "debit" ? "결제" : "승인"}일 기준 조회</h2>
@@ -64,7 +66,7 @@ export function CardActivityView({ card, book, today }: { card: Card; book: Book
             {row.installments && <Link href={row.href} className="rounded-full bg-secondary px-3 py-1 text-primary hover:underline">무이자 {row.installments.months}개월 · {row.installments.billed}회 청구 확인 · {row.installments.paid}회 납부</Link>}
             {row.statement?.preWithdrawalCancelled?.includes(row.id) ? <span className="rounded-full bg-secondary px-3 py-1 text-muted-foreground">출금 전 매출취소</span> : row.cancelled ? <span className="rounded-full bg-secondary px-3 py-1 text-muted-foreground">전액 취소 · 원승인 보존</span> : row.cancelledAmount ? <span className="rounded-full bg-secondary px-3 py-1 text-muted-foreground">부분 취소 {formatMinor(row.cancelledAmount, "KRW")} · 원승인 보존</span> : null}
             {card.kind !== "debit" ? row.statement ? <Link className="rounded-full bg-secondary px-3 py-1 text-primary hover:underline" href={`/records/${row.statement.id}`}>{row.statement.month} · {row.statement.payment ? "납부 완료" : "명세서 검산 완료"}</Link>
-              : row.draft ? <Link className="rounded-full bg-secondary px-3 py-1 text-primary hover:underline" href={`/records/${row.draft.id}/edit`}>{row.draft.month} · 임시저장 대조 중</Link>
+              : row.draft ? <Link className="rounded-full bg-secondary px-3 py-1 text-primary hover:underline" href={`/records/${row.draft.id}${android ? "" : "/edit"}`}>{row.draft.month} · 임시저장 대조 중</Link>
                 : !row.cancelled ? <span className="rounded-full bg-secondary px-3 py-1 text-muted-foreground">명세서 대조 전</span> : null : null}
           </div>
         </li>)}
@@ -72,7 +74,7 @@ export function CardActivityView({ card, book, today }: { card: Card; book: Book
       {!invalid && !rows.length ? <p className="py-10 text-center text-sm text-muted-foreground">이 기간에 기록한 내역이 없어요. {hiddenAccount ? "조회 기간을 바꿔 보세요." : "기간을 바꾸거나 빠진 거래를 기록해 주세요."}</p> : null}
     </section>
     {card.kind !== "debit" && statements.length ? <section className="book-sheet mt-6 rounded-3xl bg-card p-5 sm:p-7">
-      <h2 className="font-semibold">이 카드의 명세서</h2><ul className="mt-4 space-y-2">{statements.map(op => <li key={op.id}><Link className="transaction-link flex flex-wrap justify-between gap-2 rounded-xl bg-background/70 p-4 text-sm text-primary" href={`/records/${op.id}${op.verified ? "" : "/edit"}`}><span>{op.month} · {op.title}</span><span>{op.verified ? statementPaymentSummary(op, book).status : "임시저장 · 대조 이어하기 →"}</span></Link></li>)}</ul>
+      <h2 className="font-semibold">이 카드의 명세서</h2><ul className="mt-4 space-y-2">{statements.map(op => <li key={op.id}><Link className="transaction-link flex flex-wrap justify-between gap-2 rounded-xl bg-background/70 p-4 text-sm text-primary" href={`/records/${op.id}${op.verified || android ? "" : "/edit"}`}><span>{op.month} · {op.title}</span><span>{op.verified ? statementPaymentSummary(op, book).status : android ? "임시저장 · 웹에서 대조" : "임시저장 · 대조 이어하기 →"}</span></Link></li>)}</ul>
     </section> : null}
   </>;
 }

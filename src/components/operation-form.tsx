@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useSWRConfig } from "swr";
 import { Button } from "./ui/button";
-import { Field } from "./form-fields";
+import { EditorDraftNotice, Field } from "./form-fields";
 import {
   TransferEditor,
   JourneyEditor,
@@ -37,6 +37,8 @@ import { expenseInputSchema, type Currency, type Expense } from "@/lib/expense";
 import { saveOperation, operationsKey } from "@/lib/use-operations";
 import { ledgerKey } from "@/lib/use-expenses";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
+import { useEditorDraft } from "@/lib/use-editor-draft";
+import { useAndroidBook } from "@/lib/android-book";
 import { newTransitLeg } from "@/lib/transit";
 import { defaultTransitAsset } from "@/lib/transit-assets";
 import { normalizeTransitOperation } from "@/lib/operations";
@@ -65,6 +67,7 @@ export function OperationForm({
   existing,
   source = "",
   initialStatement,
+  draftScope,
 }: {
   kind: OperationKind;
   date: string;
@@ -72,48 +75,55 @@ export function OperationForm({
   existing?: Operation;
   source?: string;
   initialStatement?: { card: string; start: string | null; end: string | null };
+  draftScope?: string;
 }) {
   const { mutate } = useSWRConfig();
   const currencyDefinitions = useCurrencies();
   const currencies = currencyDefinitions.options;
   const router = useRouter();
-  const [draftValue, setValue] = useState<OperationInput>(() => {
-    if (existing) return { ...structuredClone(existing), ...(kind === "cancel" ? { sourceRevision: book.expenses.find(e => e.id === existing.sourceId)?.revision } : {}) };
-    const next = newOperation(kind, date);
-    if (kind === "statement" && initialStatement) {
-      next.card = initialStatement.card;
-      if (initialStatement.start) next.start = initialStatement.start;
-      if (initialStatement.end) next.end = initialStatement.end;
-    }
-    if (kind === "transit") { next.journey = [newTransitLeg("first")]; next.assetId = defaultTransitAsset(book.assets.filter(asset => !asset.hidden), book.operations); }
-    if (["transfer", "transit", "toll"].includes(kind))
-      next.rows = [newRow(date, "first")];
-    if (["recovery", "insurance"].includes(kind))
-      next.allocations = [
-        { targetId: source, itemId: "", amount: "0", deductible: "0" },
-      ];
-    next.sourceId = source;
-    const expense = book.expenses.find((e) => e.id === source);
-    if (expense && kind === "template") {
-      next.template = expenseInputSchema.parse(expense);
-      next.title = expense.title;
-    }
-    if (expense && kind === "cancel") {
-      Object.assign(next, cancellationDefaults(expense, book.operations, date), { title: `${expense.title} 취소` });
-    }
-    return next;
-  });
-  const value = operationWithAvailableAssets(draftValue, book.assets, existing);
-  const [dirty, setDirty] = useState(false),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
-  const requestId = useRef(existing?.id ?? ""),
-    submitting = useRef(false);
-  useUnsavedChanges(dirty);
+  const android = useAndroidBook();
+  const editorDraft = useEditorDraft<OperationInput>(
+    JSON.stringify(["operation", existing?.id ?? null, existing ? null : draftScope ?? [kind, source, initialStatement ?? null]]),
+    () => {
+      if (existing) return { ...structuredClone(existing), ...(kind === "cancel" ? { sourceRevision: book.expenses.find(e => e.id === existing.sourceId)?.revision } : {}) };
+      const next = newOperation(kind, date);
+      if (kind === "statement" && initialStatement) {
+        next.card = initialStatement.card;
+        if (initialStatement.start) next.start = initialStatement.start;
+        if (initialStatement.end) next.end = initialStatement.end;
+      }
+      if (kind === "transit") { next.journey = [newTransitLeg("first")]; next.assetId = defaultTransitAsset(book.assets.filter(asset => !asset.hidden), book.operations); }
+      if (["transfer", "transit", "toll"].includes(kind))
+        next.rows = [newRow(date, "first")];
+      if (["recovery", "insurance"].includes(kind))
+        next.allocations = [
+          { targetId: source, itemId: "", amount: "0", deductible: "0" },
+        ];
+      next.sourceId = source;
+      const expense = book.expenses.find((e) => e.id === source);
+      if (expense && kind === "template") {
+        next.template = expenseInputSchema.parse(expense);
+        next.title = expense.title;
+      }
+      if (expense && kind === "cancel") {
+        Object.assign(next, cancellationDefaults(expense, book.operations, date), { title: `${expense.title} 취소` });
+      }
+      return next;
+    },
+    existing,
+  );
+  const value = operationWithAvailableAssets(editorDraft.value, book.assets, existing);
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const submitting = useRef(false);
+  useUnsavedChanges(editorDraft.dirty && editorDraft.storageFailed && !busy);
   function change(next: OperationInput) {
-    setValue(normalizeTransitOperation(next));
-    setDirty(true);
+    editorDraft.update(normalizeTransitOperation(next));
     setError("");
+  }
+  function discard() {
+    if (!window.confirm("작성 중인 초안을 버리고 돌아갈까요?")) return;
+    editorDraft.discard();
+    router.push(existing ? "/records/" + existing.id : "/");
   }
   const editor = { value, change, book, id: existing?.id };
   const cancelExpense = book.expenses.find(e => e.id === value.sourceId);
@@ -124,7 +134,8 @@ export function OperationForm({
   const hasInstallmentPayment = !!cancelExpense?.installmentMonths && cancelStatements.some(op => op.verified && op.payment);
   const settlingInstallment = !!cancelExpense?.installmentMonths && value.cancelRoute !== "exclude";
   const refundable = kind === "cancel" && cancelExpense?.installmentMonths ? installmentRefundableAmount(cancelExpense, book.operations, existing?.id, value.date) : 0;
-  if (kind === "cancel" && !existing && cancelExpense && cancelled(cancelExpense.id, book.operations) && refundable <= 0) {
+  if (kind === "statement" && android) return <p className="rounded-xl bg-secondary/50 p-4 text-sm">카드 명세서 작성과 검산은 웹의 카드 관리에서 할 수 있어요.</p>;
+  if (kind === "cancel" && !existing && !editorDraft.pending && cancelExpense && cancelled(cancelExpense.id, book.operations) && refundable <= 0) {
     return <p className="rounded-xl bg-secondary/50 p-4 text-sm">
       {cancelExpense.title} 매출은 이미 전액 취소됐어요.{" "}
       <Link className="font-medium text-primary underline" href={`/transactions/${cancelExpense.id}`}>원거래 보기</Link>
@@ -148,34 +159,33 @@ export function OperationForm({
         onSubmit={async (event) => {
           event.preventDefault();
           if (submitting.current) return;
-          const submitter = (event.nativeEvent as SubmitEvent).submitter;
-          const draft = kind === "statement" && submitter instanceof HTMLButtonElement && submitter.value === "draft";
-          const parsed = operationInputSchema.safeParse(normalizeTransitOperation(
-            draft ? { ...value, verified: false, payment: null } : kind === "cancel" && value.cancelScope === "full" && !settlingInstallment ? { ...value, amount: String(cancelRemaining ?? 0) } : value,
-          ));
-          if (!parsed.success) {
-            setError(
-              parsed.error.issues
-                .map((i) => i.message)
-                .slice(0, 3)
-                .join(" "),
-            );
-            return;
+          let attempt = editorDraft.pending;
+          if (!attempt) {
+            const submitter = (event.nativeEvent as SubmitEvent).submitter;
+            const unverified = kind === "statement" && submitter instanceof HTMLButtonElement && submitter.value === "draft";
+            const parsed = operationInputSchema.safeParse(normalizeTransitOperation(
+              unverified ? { ...value, verified: false, payment: null } : kind === "cancel" && value.cancelScope === "full" && !settlingInstallment ? { ...value, amount: String(cancelRemaining ?? 0) } : value,
+            ));
+            if (!parsed.success) {
+              setError(parsed.error.issues.map((issue) => issue.message).slice(0, 3).join(" "));
+              return;
+            }
+            attempt = editorDraft.begin(parsed.data);
           }
           submitting.current = true;
           setBusy(true);
           setError("");
-          if (!requestId.current) requestId.current = crypto.randomUUID();
           try {
             await mutate(
               operationsKey,
-              saveOperation(requestId.current, parsed.data, existing?.revision),
+              saveOperation(attempt.id, attempt.payload, attempt.revision),
               { revalidate: false },
             );
-            setDirty(false);
-            if (kind === "cancel") await mutate(ledgerKey);
-            router.push(kind === "cancel" && value.cancelScope === "full" && value.cancelRoute === "exclude" ? "/cards" : `/records/${requestId.current}?saved=1`);
+            editorDraft.complete(attempt);
+            if (kind === "cancel") void mutate(ledgerKey).catch(() => {});
+            router.push(kind === "cancel" && attempt.payload.cancelScope === "full" && attempt.payload.cancelRoute === "exclude" ? "/cards" : `/records/${attempt.id}?saved=1`);
           } catch (cause) {
+            editorDraft.reject(attempt, cause);
             setError(
               cause instanceof Error ? cause.message : "저장하지 못했어요.",
             );
@@ -186,6 +196,7 @@ export function OperationForm({
         }}
       >
         <fieldset disabled={busy} className="space-y-6">
+          <fieldset disabled={Boolean(editorDraft.pending)} className="space-y-6">
           <section className="book-sheet space-y-5 rounded-3xl bg-card p-5 sm:p-8">
             <Field label="기록 이름">
               <input lang="ko" inputMode="text"
@@ -385,6 +396,8 @@ export function OperationForm({
               />
             </Field>
           </section>
+          </fieldset>
+          <EditorDraftNotice pending={Boolean(editorDraft.pending) && !busy} storageFailed={editorDraft.storageFailed} />
           {error ? (
             <p
               role="alert"
@@ -395,8 +408,9 @@ export function OperationForm({
           ) : null}
           {kind === "statement" && !value.payment ? <p className="text-sm text-muted-foreground">금액이 맞지 않거나 대조가 덜 끝나도 임시저장할 수 있어요. 저장한 내역은 카드 관리에서 이어서 대조하세요.</p> : null}
           <div className="flex flex-wrap justify-end gap-3">
-            {kind === "statement" && !value.payment && !existing?.payment ? <Button type="submit" name="intent" value="draft" variant="outline">{busy ? "저장 중…" : "임시저장"}</Button> : null}
-            <Button type="submit" disabled={(kind === "statement" && !value.verified) || (billedInstallment && value.cancelRoute === "exclude")}>{busy ? "저장 중…" : kind === "cancel" && value.cancelScope === "full" && value.cancelRoute === "exclude" ? "전액 취소 · 지출 삭제" : kind === "statement" ? value.payment ? "납부 저장" : "검산 완료 저장" : "기록 저장"}</Button>
+            {editorDraft.dirty && !editorDraft.pending ? <Button type="button" variant="ghost" onClick={discard}>초안 버리기</Button> : null}
+            {!editorDraft.pending && kind === "statement" && !value.payment && !existing?.payment ? <Button type="submit" name="intent" value="draft" variant="outline">{busy ? "저장 중…" : "임시저장"}</Button> : null}
+            <Button type="submit" disabled={!editorDraft.pending && ((kind === "statement" && !value.verified) || (billedInstallment && value.cancelRoute === "exclude"))}>{busy ? "저장 중…" : editorDraft.pending ? "저장 결과 다시 확인" : kind === "cancel" && value.cancelScope === "full" && value.cancelRoute === "exclude" ? "전액 취소 · 지출 삭제" : kind === "statement" ? value.payment ? "납부 저장" : "검산 완료 저장" : "기록 저장"}</Button>
           </div>
         </fieldset>
       </form>

@@ -85,6 +85,14 @@ internal fun DayPage(state: AppState, actions: AppActions, openSearch: () -> Uni
     Column(Modifier.fillMaxSize()) {
         DateHeading(date, today, actions.selectDate, openSearch)
         WeekStrip(date, today, actions.selectDate)
+        if (actions.openFullBook != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = { actions.openEditor("expense") }) { Text("빠른 기록") }
+            }
+        }
         LazyColumn(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp),
@@ -104,6 +112,9 @@ internal fun DayPage(state: AppState, actions: AppActions, openSearch: () -> Uni
                     ) {
                         Text("거래 내역", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                         TextButton(onClick = { actions.openCollection("month") }) { Text("월간 소비") }
+                        actions.openFullBook?.let { open ->
+                            TextButton(onClick = { open("/?date=${state.date}") }) { Text("전체 장부") }
+                        }
                     }
                 }
                 if (state.dayError != null) item { StatusCard("최신 내역을 확인하지 못했어요", state.dayError, "다시 시도", actions.refreshDay) }

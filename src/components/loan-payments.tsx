@@ -21,7 +21,7 @@ export function LoanPayments({ loan }: { loan: LoanSample }) {
   const row = loan.schedule.find(row => loanScheduleKey(row) === (selectedExpense && !editingClosed ? selectedExpense.loanPayment!.scheduleKey : selected));
   const payment = row ? scheduleRepayment(loan, row) : undefined;
   const existing = selectedExpense && !editingClosed ? selectedExpense : expenses.data?.find(expense => expense.id === payment?.expenseId);
-  if (!expenses.data || expenses.error) return <LedgerState error={expenses.error} retry={() => { void expenses.mutate(); }} />;
+  if (!expenses.data) return <LedgerState error={expenses.error} retry={() => { void expenses.mutate(); }} />;
   if ((open || (selectedExpense && !editingClosed)) && row) return <LoanPaymentForm key={existing?.id ?? loanScheduleKey(row)} loan={loan} row={row} existing={existing} onClose={() => { setOpen(false); setEditingClosed(true); }} onSaved={() => { setOpen(false); setEditingClosed(true); setSaved(true); }} />;
   return <div className="space-y-5">
     <div><h2 className="text-lg font-semibold">상환일정에서 원리금 납입 기록</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">등록한 일정의 예정액을 불러와요. 실제 출금일과 금액은 저장 전에 바꿀 수 있어요.</p></div>

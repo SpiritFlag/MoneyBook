@@ -1,4 +1,5 @@
 "use client";
+import { bookFetch } from "@/lib/android-book";
 import { useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 import { useCurrencies, currenciesKey } from "@/lib/use-currencies";
@@ -32,7 +33,7 @@ export function GameCurrencies() {
       if (!parsed.success) { setMessage(parsed.error.issues[0].message); return; }
       setBusy(true); setMessage("");
       try {
-        const response = await fetch(currenciesKey, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ currency: parsed.data, revision }) });
+        const response = await bookFetch(currenciesKey, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ currency: parsed.data, revision }) });
         const body = await response.json(); if (!response.ok) throw new Error(body.message ?? "저장하지 못했어요.");
         await mutate(currenciesKey, body, { revalidate: false }); await mutate(assetsKey);
         setCode(parsed.data.code); setRevision(body.find((c: {code:string}) => c.code === parsed.data.code).revision); setName(parsed.data.name!); setUnit(parsed.data.unit!); setMessage("게임 재화의 명칭·약어·고정 환율을 저장했어요.");

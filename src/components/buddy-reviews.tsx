@@ -1,4 +1,5 @@
 "use client";
+import { bookFetch } from "@/lib/android-book";
 import Link from "next/link";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
@@ -12,7 +13,7 @@ import { Button } from "./ui/button";
 
 const timestamp = (value: string) => new Date(value).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", hour12: false });
 async function fetchReviews(url: string): Promise<BuddyReviewData> {
-  const response = await fetch(url, { cache: "no-store" });
+  const response = await bookFetch(url, { cache: "no-store" });
   const body = await response.json();
   if (!response.ok) throw new Error(body.message ?? "버디의 평가를 불러오지 못했어요.");
   return body;
