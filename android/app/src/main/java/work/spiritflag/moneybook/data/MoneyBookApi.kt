@@ -131,6 +131,10 @@ internal class MoneyBookApi(val base: String, private val account: BookAccount) 
                 }
                 val status = connection.responseCode
                 if (status == 401 && !refresh) return send(true)
+                val redirectHost = connection.getHeaderField("Location")?.let { Uri.parse(it).host }
+                if (status in 300..399 && redirectHost == "vercel.com") {
+                    throw ApiProblem(403, "개발 서버가 Vercel 로그인으로 보호되어 있어요.")
+                }
                 val ok = status in 200..299
                 val contentType = connection.contentType.orEmpty()
                 val stream = if (ok) connection.inputStream else connection.errorStream

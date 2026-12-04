@@ -34,6 +34,9 @@ internal class BookAccount(val configured: Boolean) {
                 }
                 val code = result.error?.errors?.firstOrNull()?.code
                     ?.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{1,80}")) }
+                if (code == "resource_missmatch") {
+                    throw AccountProblem("이 Android 앱의 로그인 주소를 Clerk에 등록해야 해요.")
+                }
                 val hint = code?.let { " ($it)" }.orEmpty()
                 throw AccountProblem("로그인을 완료하지 못했어요.$hint")
             }
