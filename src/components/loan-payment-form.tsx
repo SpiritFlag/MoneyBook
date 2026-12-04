@@ -9,7 +9,6 @@ import { availableForEntry } from "@/lib/entry-assets";
 import { useAssets } from "@/lib/use-assets";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useEditorDraft } from "@/lib/use-editor-draft";
-import { bookFetch } from "@/lib/android-book";
 import type { Expense } from "@/lib/expense";
 import { EditorDraftNotice, Field } from "./form-fields";
 import { TimeInput } from "./time-input";
@@ -69,7 +68,7 @@ export function LoanPaymentForm({ loan, row, existing, onClose, onSaved }: { loa
     setBusy(true);
     setError("");
     try {
-      const response = await bookFetch("/api/loans/repayments", {
+      const response = await fetch("/api/loans/repayments", {
         method: attempt.revision === undefined ? "POST" : "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: attempt.id, revision: attempt.revision, payment: attempt.payload }),

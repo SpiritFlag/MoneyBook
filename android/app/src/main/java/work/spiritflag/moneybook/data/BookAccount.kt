@@ -15,11 +15,20 @@ import java.io.IOException
 
 internal class AccountProblem(message: String) : Exception(message)
 
-internal class BookAccount(val configured: Boolean) {
-    val owners = if (configured) Clerk.userFlow.map { it?.id }.distinctUntilChanged() else flowOf(null)
-    val owner: String? get() = if (configured) Clerk.user?.id else null
+internal data class BookProfile(val owner: String, val imageUrl: String) {
+    fun imageFor(activeOwner: String?): String? = imageUrl.takeIf { owner == activeOwner }
+}
 
-    suspend fun signIn() {
+internal class BookAccount(override val configured: Boolean) : ControllerAccount {
+    override val profile = if (configured) Clerk.userFlow.map { user ->
+        user?.imageUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
+            ?.let { BookProfile(user.id, it) }
+    }.distinctUntilChanged() else flowOf(null)
+
+    override val owners = if (configured) Clerk.userFlow.map { it?.id }.distinctUntilChanged() else flowOf(null)
+    override val owner: String? get() = if (configured) Clerk.user?.id else null
+
+    override suspend fun signIn() {
         if (!configured) throw AccountProblem("앱에 장부 서버 주소와 Clerk 로그인을 설정해 주세요.")
         if (!ready()) throw AccountProblem("로그인 준비가 늦어지고 있어요. 연결을 확인해 주세요.")
         when (val result = Clerk.auth.startHostedAuth()) {
@@ -43,7 +52,7 @@ internal class BookAccount(val configured: Boolean) {
         }
     }
 
-    suspend fun signOut() {
+    override suspend fun signOut() {
         if (!ready()) return
         if (Clerk.auth.signOut() is ClerkResult.Failure) {
             throw AccountProblem("로그아웃을 완료하지 못했어요. 연결을 확인해 주세요.")

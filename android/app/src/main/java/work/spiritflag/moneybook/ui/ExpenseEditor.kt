@@ -1,6 +1,5 @@
 package work.spiritflag.moneybook.ui
 
-import android.app.TimePickerDialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +21,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -41,7 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -49,8 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import java.time.LocalTime
-import java.util.Locale
 
 @Composable
 internal fun ExpenseEditor(state: AppState, actions: AppActions) {
@@ -65,35 +60,42 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
         return
     }
     val working = state.draftSaving || state.draftPending
+    val expense = draft.kind == "expense"
     val income = draft.kind == "income"
     val transfer = draft.kind == "transfer"
-    val label = when (draft.kind) {
-        "income" -> "수입"
-        "transfer" -> "이체·충전"
-        else -> "지출"
-    }
-    val paymentChoices = day?.choices.orEmpty().filter { (!income && !transfer) || it.id.startsWith("asset:") }
+    val canEditTerms = !working && (!expense || !draft.paymentLocked && !draft.installmentLocked)
+    val label = when (draft.kind) { "income" -> "수입"; "transfer" -> "이체·충전"; else -> "지출" }
+    val paymentChoices = day?.choices.orEmpty().filter { expense || it.id.startsWith("asset:") }
     val from = paymentChoices.firstOrNull { it.id == draft.paymentId }
-    val card = draft.kind == "expense" && from?.kind == "card"
+    val card = expense && (from?.kind == "card" || (from == null && draft.details().installmentMonths != null))
     val unit = draft.currency ?: from?.currency ?: "KRW"
+    val currencies = expenseCurrencies(day, unit, draft.receipt?.currency)
+    val paidCurrency = currencies.getCurrency(unit)
     val toChoices = day?.choices.orEmpty().filter { it.id.startsWith("asset:") && it.assetId != from?.assetId }
     val to = toChoices.firstOrNull { it.assetId == draft.toAssetId }
     val otherCurrency = from != null && to != null && from.currency != to.currency
-    val mirroringTransfer = transfer && !otherCurrency && (draft.received.isNullOrBlank() ||
+    val mirrored = transfer && !otherCurrency && (draft.received.isNullOrBlank() ||
         draft.received.toBigDecimalOrNull()?.let { received -> draft.amount.toBigDecimalOrNull()?.compareTo(received) == 0 } == true)
-    val hasReceiveAmount = transfer && (otherCurrency || !mirroringTransfer)
-    val categories = (if (income) day?.incomeCategories else day?.categories).orEmpty().filter {
-        it.id != "mixed" || draft.revision != null
-    }
+    val showReceived = transfer && (otherCurrency || !mirrored)
+    val categories = if (income) day?.incomeCategories.orEmpty() else day?.categories.orEmpty()
     val category = categories.firstOrNull { it.id == draft.category }
     val date = asDate(draft.date)
-    val datePick = calendarAction(date) { actions.editDraft(draft.copy(date = it.toString())) }
-    val context = LocalContext.current
     val amountFocus = remember(draft.id) { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var picking by rememberSaveable(draft.id) { mutableStateOf<String?>(null) }
     var discard by rememberSaveable(draft.id) { mutableStateOf(false) }
     var switchTo by rememberSaveable(draft.id) { mutableStateOf<String?>(null) }
+    var showReceipt by rememberSaveable(draft.id) {
+        mutableStateOf(draft.category == "mixed" || draft.receipt?.items?.isNotEmpty() == true ||
+            draft.receipt?.adjustments?.isNotEmpty() == true)
+    }
+    var showAdvanced by rememberSaveable(draft.id) {
+        mutableStateOf(draft.expenseDetails?.let {
+            it.useKind == "period" || !it.useDateFollowsPayment || it.shared || it.topup != null ||
+                it.installmentMonths != null || it.krwAmount != null
+        } == true)
+    }
+    fun change(value: ExpenseDraft) = actions.editDraft(value)
 
     LaunchedEffect(draft.id, draft.kind) {
         if (draft.revision == null && draft.amount.isEmpty() && !working) {
@@ -102,10 +104,14 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
             keyboard?.show()
         }
     }
-    val complete = draft.amount.toBigDecimalOrNull()?.signum()?.let { sign -> if (income || transfer) sign > 0 else sign >= 0 } == true &&
-        draft.title.isNotBlank() && draft.paymentId.isNotBlank() &&
-        (transfer && !draft.toAssetId.isNullOrBlank() && (!hasReceiveAmount || draft.received?.toBigDecimalOrNull()?.signum() == 1) ||
-            !transfer && draft.category.isNotBlank())
+
+    val problem = if (expense) draft.receiptProblem(paidCurrency, currencies) ?: draft.detailsProblem(paidCurrency, card) else null
+    val parsed = draft.amount.takeUnless { it.endsWith('.') || it.startsWith('.') }?.toBigDecimalOrNull()
+    val amountReady = parsed?.let { it.scale() <= paidCurrency.digits &&
+        (if (expense) it.signum() >= 0 else it.signum() > 0) } == true
+    val complete = amountReady && draft.title.isNotBlank() && draft.paymentId.isNotBlank() && problem == null &&
+        if (transfer) !draft.toAssetId.isNullOrBlank() && (!showReceived || draft.received?.toBigDecimalOrNull()?.signum() == 1)
+        else draft.category.isNotBlank()
 
     Column(Modifier.fillMaxSize()) {
         ReaderHeader(
@@ -118,165 +124,150 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
             contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 13.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (draft.revision == null && !state.draftPending) item {
-                RecordKindPicker(
-                    active = draft.kind,
-                    enabled = !working,
-                    choose = { next ->
-                        if (draft.title.isNotBlank() || draft.amount.isNotBlank() || draft.memo.isNotBlank() ||
-                            draft.paymentId.isNotBlank() || draft.category.isNotBlank() || !draft.toAssetId.isNullOrBlank() || draft.time != null
-                        ) {
-                            switchTo = next
-                        } else {
-                            actions.editDraft(ExpenseDraft(id = draft.id, date = draft.date, kind = next))
-                        }
-                    },
-                )
+            state.conflictRecord?.let { current ->
+                item(key = "conflicting-server-record") { EditorConflictCard(current) }
             }
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(), shape = PaperShape, color = colors.primaryContainer,
-                ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        OutlinedTextField(
-                            value = draft.amount,
-                            onValueChange = { value ->
-                                if (validAmountInput(value)) actions.editDraft(draft.copy(
-                                    amount = value, received = draft.received.takeUnless { mirroringTransfer },
-                                ))
-                            },
-                            modifier = Modifier.fillMaxWidth().focusRequester(amountFocus),
-                            shape = FieldShape, label = { Text("금액") }, placeholder = { Text("0") },
-                            suffix = { Text(currencyLabel(unit)) },
-                            textStyle = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Serif, fontFeatureSettings = "tnum"),
-                            enabled = !working, singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                        )
+            if (draft.revision == null && !state.draftPending) item(key = "kind") {
+                RecordKindPicker(draft.kind, !working) { next ->
+                    if (draft.title.isNotBlank() || draft.amount.isNotBlank() || draft.memo.isNotBlank() ||
+                        draft.paymentId.isNotBlank() || draft.category.isNotBlank() || !draft.toAssetId.isNullOrBlank() ||
+                        draft.time != null || draft.receipt != null || draft.expenseDetails != null
+                    ) {
+                        switchTo = next
+                    } else {
+                        change(ExpenseDraft(id = draft.id, date = draft.date, kind = next))
                     }
                 }
             }
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(), shape = PaperShape, color = colors.surfaceContainerLow,
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                ) {
-                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        OutlinedTextField(
-                            draft.title, { actions.editDraft(draft.copy(title = it.take(120))) }, Modifier.fillMaxWidth(), singleLine = true,
-                            enabled = !working, shape = FieldShape, label = { Text("거래명") },
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        )
-                        ChoiceField(
-                            label = when {
-                                transfer -> "출금 자산"
-                                income -> "입금 자산"
-                                else -> "결제수단"
-                            },
-                            value = from?.name ?: draft.paymentName ?: draft.paymentId.takeIf { it.isNotBlank() }?.let { "현재 선택 유지" },
-                            enabled = !working && paymentChoices.isNotEmpty(), glyph = Glyph.Wallet,
-                        ) { picking = "payment" }
-                        if (transfer) {
-                            ChoiceField(
-                                "도착 자산",
-                                to?.name ?: draft.toAssetId?.takeIf { it.isNotBlank() }?.let { "현재 선택 유지" },
-                                !working && toChoices.isNotEmpty(), Glyph.Transfer,
-                            ) { picking = "target" }
-                            if (hasReceiveAmount && to != null) OutlinedTextField(
-                                draft.received.orEmpty(), { if (validAmountInput(it)) actions.editDraft(draft.copy(received = it)) },
-                                Modifier.fillMaxWidth(), enabled = !working, singleLine = true, shape = FieldShape,
-                                label = { Text("받은 금액") }, suffix = { Text(currencyLabel(to.currency)) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            )
-                        } else {
-                            ChoiceField(
-                                "분류", category?.name ?: draft.category.takeIf { it.isNotBlank() },
-                                !working && categories.isNotEmpty(), Glyph.Ledger,
-                            ) { picking = "category" }
-                        }
-                        if (card) ChoiceField("승인 통화", "$unit · ${currencyLabel(unit)}", !working && draft.revision == null, Glyph.Card) {
+            item(key = "amount") {
+                Surface(Modifier.fillMaxWidth(), shape = PaperShape, color = colors.primaryContainer) {
+                    OutlinedTextField(
+                        draft.amount,
+                        { value -> if (validAmountInput(value)) change(draft.copy(
+                            amount = value, received = draft.received.takeUnless { mirrored },
+                        )) },
+                        Modifier.fillMaxWidth().padding(14.dp).focusRequester(amountFocus),
+                        shape = FieldShape, label = { Text("금액") }, placeholder = { Text("0") },
+                        suffix = { Text(paidCurrency.unit) },
+                        textStyle = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Serif,
+                            fontFeatureSettings = "tnum"),
+                        enabled = canEditTerms, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    )
+                }
+            }
+            item(key = "record-identity") {
+                EditorPaper {
+                    OutlinedTextField(
+                        draft.title, { change(draft.copy(title = it.take(120))) }, Modifier.fillMaxWidth(), singleLine = true,
+                        enabled = !working, shape = FieldShape, label = { Text("거래명") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    )
+                    ChoiceField(
+                        when { transfer -> "출금 자산"; income -> "입금 자산"; else -> "결제수단" },
+                        from?.name ?: draft.paymentName ?: draft.paymentId.takeIf { it.isNotBlank() }?.let { "현재 선택 유지" },
+                        canEditTerms && paymentChoices.isNotEmpty(), Glyph.Wallet,
+                    ) { picking = "payment" }
+                    if (transfer) {
+                        ChoiceField("도착 자산", to?.name ?: draft.toAssetId?.let { "현재 선택 유지" },
+                            !working && toChoices.isNotEmpty(), Glyph.Transfer) { picking = "target" }
+                        if (showReceived && to != null) AmountField(
+                            "받은 금액", draft.received.orEmpty(), currencies.getCurrency(to.currency).unit, !working,
+                        ) { change(draft.copy(received = it)) }
+                    } else {
+                        ChoiceField("분류", category?.name ?: draft.category.takeIf { it.isNotBlank() },
+                            !working && categories.isNotEmpty(), Glyph.Ledger) { picking = "category" }
+                    }
+                    if (expense && (card || from?.assetId == null)) {
+                        ChoiceField(if (card) "승인 통화·재화" else "결제 통화·재화", paidCurrency.name, canEditTerms, Glyph.Wallet) {
                             picking = "currency"
                         }
-                        ChoiceField("날짜", date.format(spokenDay), !working, Glyph.Calendar, datePick)
-                        if (!working && day == null && state.dayError != null) {
-                            TextButton(onClick = actions.refreshDay) { Text("결제수단·분류 다시 불러오기") }
-                        }
+                    }
+                    ChoiceField("날짜", date.format(spokenDay), !working, Glyph.Calendar, calendarAction(date) {
+                        change(draft.withPaymentDate(it.toString()))
+                    })
+                    NativeTimeField(if (expense) "결제 시각 (선택)" else "시각 (선택)", draft.time, !working) {
+                        change(draft.withPaymentTime(it))
+                    }
+                    if (!working && day == null && state.dayError != null) {
+                        TextButton(onClick = actions.refreshDay) { Text("결제수단·분류 다시 불러오기") }
                     }
                 }
             }
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(), shape = PaperShape, color = colors.surfaceContainerLow,
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                ) {
-                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f)) {
-                                ChoiceField("시각 (선택)", draft.time, !working, Glyph.Calendar) {
-                                    val time = draft.time?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: LocalTime.now()
-                                    TimePickerDialog(context, { _, hour, minute ->
-                                        val text = String.format(Locale.ROOT, "%02d:%02d", hour, minute)
-                                        actions.editDraft(draft.copy(time = text))
-                                    }, time.hour, time.minute, true).show()
-                                }
-                            }
-                            if (draft.time != null && !working) {
-                                IconButton(onClick = { actions.editDraft(draft.copy(time = null)) }) {
-                                    LineIcon(Glyph.Close, label = "시각 지우기")
-                                }
-                            }
-                        }
-                        OutlinedTextField(
-                            draft.memo, { actions.editDraft(draft.copy(memo = it.take(2_000))) },
-                            Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, shape = FieldShape, enabled = !working,
-                            label = { Text("메모 (선택)") },
-                        )
+            if (expense) {
+                receiptEditor(draft, unit, currencies, categories, showReceipt, !working,
+                    toggle = { showReceipt = !showReceipt }) { change(draft.copy(receipt = it)) }
+                item(key = "advanced-expense-header") {
+                    ExpenseOptionsHeader(draft, showAdvanced) { showAdvanced = !showAdvanced }
+                }
+                if (showAdvanced) {
+                    val update: (ExpenseDetailsDraft) -> Unit = { change(draft.copy(expenseDetails = it)) }
+                    item(key = "expense-use") { ExpenseUsageEditor(draft, day, !working, update) }
+                    item(key = "expense-share") { ExpensePaymentDetailsEditor(draft, from, paidCurrency, day, !working, update) }
+                    item(key = "expense-topup") {
+                        ExpenseTopupEditor(draft, from, paidCurrency, paymentChoices, currencies, !working, update)
                     }
+                }
+            }
+            item(key = "note") {
+                EditorPaper {
+                    OutlinedTextField(
+                        draft.memo, { change(draft.copy(memo = it.take(2_000))) }, Modifier.fillMaxWidth(),
+                        minLines = 2, maxLines = 6, shape = FieldShape, enabled = !working, label = { Text("메모 (선택)") },
+                    )
                 }
             }
         }
         HorizontalDivider(color = colors.outlineVariant)
         Column(Modifier.fillMaxWidth().background(colors.surface).padding(horizontal = 14.dp, vertical = 7.dp)) {
-            state.draftError?.let { Text(it, Modifier.padding(horizontal = 3.dp, vertical = 6.dp), color = colors.error, style = MaterialTheme.typography.bodySmall) }
+            (state.draftError ?: problem)?.let {
+                Text(it, Modifier.padding(horizontal = 3.dp, vertical = 6.dp), color = colors.error, style = MaterialTheme.typography.bodySmall)
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 if (!state.draftPending) TextButton(onClick = { discard = true }, enabled = !state.draftSaving) {
                     Text("초안 버리기")
                 }
                 Button(
-                    onClick = {
-                        keyboard?.hide()
-                        actions.saveDraft()
-                    },
+                    onClick = { keyboard?.hide(); actions.saveDraft() },
                     modifier = Modifier.weight(1f).heightIn(min = 49.dp), shape = FieldShape,
                     enabled = !state.draftSaving && (complete || state.draftPending),
                 ) {
-                    if (state.draftSaving) {
-                        CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
-                    } else LineIcon(Glyph.Check, Modifier.padding(end = 5.dp), tint = colors.onPrimary)
-                    Text(
-                        if (state.draftSaving) " 저장 중" else if (state.draftPending) "저장 다시 확인" else "저장",
-                        fontWeight = FontWeight.Bold,
-                    )
+                    if (state.draftSaving) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
+                    else LineIcon(Glyph.Check, Modifier.padding(end = 5.dp), tint = colors.onPrimary)
+                    Text(when {
+                        state.draftSaving -> " 저장 중"
+                        state.draftPending -> "저장 다시 확인"
+                        state.conflictRecord != null -> "검토한 내용 저장"
+                        state.offline -> "기기에 저장"
+                        else -> "저장"
+                    }, fontWeight = FontWeight.Bold)
                 }
             }
         }
     }
 
     when (picking) {
-        "payment" -> PickDialog("결제수단 선택", paymentChoices.map { PickItem(it.id, it.name, currencyLabel(it.currency)) }, draft.paymentId, { picking = null }) { id ->
-            val choice = paymentChoices.firstOrNull { it.id == id }
-            val currency = if (draft.revision != null || choice?.kind == "card") draft.currency else null
-            actions.editDraft(draft.copy(paymentId = id, paymentName = choice?.name, currency = currency,
-                toAssetId = draft.toAssetId.takeIf { "asset:$it" != id }, received = null))
+        "payment" -> PickDialog("결제수단 선택", paymentChoices.map {
+            PickItem(it.id, it.name, currencies.getCurrency(it.currency).unit)
+        }, draft.paymentId, { picking = null }) { id ->
+            val choice = paymentChoices.firstOrNull { it.id == id } ?: return@PickDialog
+            if (id == draft.paymentId) return@PickDialog
+            change(draft.changePayment(choice, from, unit))
         }
         "target" -> PickDialog("도착 자산 선택", toChoices.mapNotNull { choice ->
-            choice.assetId?.let { PickItem(it, choice.name, currencyLabel(choice.currency)) }
-        }, draft.toAssetId, { picking = null }) { id -> actions.editDraft(draft.copy(toAssetId = id, received = null)) }
-        "currency" -> PickDialog("승인 통화", listOf(
-            PickItem("KRW", "한국 원", "KRW"), PickItem("USD", "미국 달러", "USD"),
-            PickItem("JPY", "일본 엔", "JPY"), PickItem("EUR", "유로", "EUR"),
-        ), unit, { picking = null }) { id -> actions.editDraft(draft.copy(currency = id)) }
+            choice.assetId?.let { PickItem(it, choice.name, currencies.getCurrency(choice.currency).unit) }
+        }, draft.toAssetId, { picking = null }) { id -> change(draft.copy(toAssetId = id, received = null)) }
+        "currency" -> PickDialog("통화·재화", currencies.map { it.choice() }, unit, { picking = null }) { id ->
+            if (id != unit) change(draft.changeCurrency(unit, id))
+        }
         "category" -> PickDialog("분류 선택", categories.map { PickItem(it.id, it.name) }, draft.category, { picking = null }) { id ->
-            actions.editDraft(draft.copy(category = id))
+            if (id == "mixed") showReceipt = true
+            val receipt = draft.receipt?.let { current ->
+                if (id == "mixed" && draft.category.isNotBlank() && draft.category != "mixed")
+                    current.copy(items = current.items.map { it.copy(category = it.category ?: draft.category) })
+                else current
+            }
+            change(draft.copy(category = id, receipt = receipt))
         }
     }
 
@@ -291,22 +282,54 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
                 discard = false
                 switchTo = null
                 if (next == null) actions.discardDraft()
-                else actions.editDraft(ExpenseDraft(id = draft.id, date = draft.date, kind = next))
+                else change(ExpenseDraft(id = draft.id, date = draft.date, kind = next))
             }) { Text("버리기", color = colors.error) }
         },
     )
 }
 
-private val AmountInput = Regex("[0-9]*(\\.[0-9]*)?")
-private fun validAmountInput(value: String) = value.length <= 18 && AmountInput.matches(value)
-
-private fun currencyLabel(currency: String) = when (currency) {
-    "KRW" -> "원"
-    "JPY" -> "엔"
-    "USD" -> "달러"
-    "EUR" -> "유로"
-    else -> currency
+private fun ExpenseDraft.changePayment(choice: PaymentChoice, previous: PaymentChoice?, oldCurrency: String): ExpenseDraft {
+    val current = currency.takeIf { kind == "expense" && (choice.kind == "card" || choice.assetId == null) }
+    val chosen = current ?: choice.currency
+    val changed = if (chosen == oldCurrency) this else changeCurrency(oldCurrency, chosen)
+    return changed.copy(
+        paymentId = choice.id, paymentName = choice.name, currency = current,
+        toAssetId = toAssetId.takeIf { "asset:$it" != choice.id }, received = null,
+        expenseDetails = changed.expenseDetails?.let { details ->
+            details.copy(
+                topup = details.topup.takeIf { previous?.assetId != null && previous.assetId == choice.assetId },
+                installmentMonths = details.installmentMonths.takeIf { choice.kind == "card" },
+            )
+        },
+    )
 }
+
+private fun ExpenseDraft.changeCurrency(oldCurrency: String, next: String) = copy(
+    currency = next,
+    receipt = receipt?.let { if (it.currency == oldCurrency) it.copy(currency = next, total = null) else it },
+    expenseDetails = if (kind == "expense") details().copy(krwAmount = null, valuationRate = null, valuationSource = null) else expenseDetails,
+)
+
+@Composable
+private fun EditorConflictCard(current: RecordDetail) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(), shape = PaperShape, color = colors.tertiaryContainer,
+        contentColor = colors.onTertiaryContainer,
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text("서버의 최신 거래", style = MaterialTheme.typography.titleMedium)
+            Text(current.row.title, fontWeight = FontWeight.Bold)
+            if (current.row.amount.isNotBlank()) Text(current.row.amount)
+            if (current.row.subtitle.isNotBlank()) Text(current.row.subtitle, style = MaterialTheme.typography.bodySmall)
+            Text("아래에는 이 휴대폰에서 편집한 내용을 남겨뒀어요. 두 내용을 확인한 뒤 저장할 수 있어요.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+private val AmountInput = Regex("""[0-9]*(\.[0-9]*)?""")
+internal fun validAmountInput(value: String) = value.length <= 18 && AmountInput.matches(value)
 
 @Composable
 private fun RecordKindPicker(active: String, enabled: Boolean, choose: (String) -> Unit) {
@@ -331,7 +354,7 @@ private fun RecordKindPicker(active: String, enabled: Boolean, choose: (String) 
 }
 
 @Composable
-private fun ChoiceField(label: String, value: String?, enabled: Boolean, glyph: Glyph, open: () -> Unit) {
+internal fun ChoiceField(label: String, value: String?, enabled: Boolean, glyph: Glyph, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         onClick = open, enabled = enabled, shape = FieldShape, modifier = Modifier.fillMaxWidth(),
@@ -351,10 +374,10 @@ private fun ChoiceField(label: String, value: String?, enabled: Boolean, glyph: 
     }
 }
 
-private data class PickItem(val id: String, val label: String, val hint: String? = null)
+internal data class PickItem(val id: String, val label: String, val hint: String? = null)
 
 @Composable
-private fun PickDialog(title: String, items: List<PickItem>, selected: String?, close: () -> Unit, choose: (String) -> Unit) {
+internal fun PickDialog(title: String, items: List<PickItem>, selected: String?, close: () -> Unit, choose: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     var query by rememberSaveable(title) { mutableStateOf("") }
     val filtered = items.filter { it.label.contains(query.trim(), ignoreCase = true) }

@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -41,21 +43,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.SubcomposeAsyncImageContent
 
 @Composable
-fun MoneyBookApp(state: AppState, actions: AppActions) {
+fun MoneyBookApp(state: AppState, actions: AppActions, avatarUrl: String? = null) {
     MoneyTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            BookContent(state, actions)
+            BookContent(state, actions, avatarUrl)
         }
     }
 }
 
 @Composable
-private fun BookContent(state: AppState, actions: AppActions) {
+private fun BookContent(state: AppState, actions: AppActions, avatarUrl: String?) {
     var assetTab by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
@@ -81,9 +89,10 @@ private fun BookContent(state: AppState, actions: AppActions) {
         }
     }
 
-    BackHandler(state.signedIn && (state.editorOpen || state.recordOpen || state.collectionOpen || state.assetId != null || searchOpen)) {
+    BackHandler(state.signedIn && (state.editorOpen || state.pendingOpen || state.recordOpen || state.collectionOpen || state.assetId != null || searchOpen)) {
         when {
             state.editorOpen -> if (!state.draftSaving) actions.closeEditor()
+            state.pendingOpen -> actions.closePending()
             state.recordOpen -> actions.closeRecord()
             state.collectionOpen -> actions.closeCollection()
             state.assetId != null -> closeAsset()
@@ -91,19 +100,26 @@ private fun BookContent(state: AppState, actions: AppActions) {
         }
     }
 
-    val isReading = state.recordOpen || state.assetId != null || state.collectionOpen || searchOpen
+    val isReading = state.pendingOpen || state.recordOpen || state.assetId != null || state.collectionOpen || searchOpen
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         if (!state.signedIn) {
-            TopBar(state, actions, onAccount = {})
+            TopBar(state, actions, avatarUrl = null, onAccount = {})
             LoginPage(state, actions)
         } else if (state.editorOpen) {
             if (state.needsLogin) LoginRecovery(state, actions)
-            ExpenseEditor(state, actions)
+            when (state.draft?.kind) {
+                in managementKinds -> NativeManagementEditor(state, actions)
+                in taskKinds -> NativeTaskEditor(state, actions)
+                "operation", "statement-payment" -> NativeOperationEditor(state, actions)
+                else -> ExpenseEditor(state, actions)
+            }
         } else {
-            if (!isReading) TopBar(state, actions) { accountOpen = true }
+            if (!isReading) TopBar(state, actions, avatarUrl) { accountOpen = true }
+            if (!state.pendingOpen) SyncBanner(state, actions.openPending)
             if (state.needsLogin) LoginRecovery(state, actions)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
+                    state.pendingOpen -> PendingChangesPage(state, actions)
                     state.recordOpen -> RecordPage(state, actions)
                     state.collectionOpen -> CollectionPage(state, actions)
                     state.assetId != null -> screens.SaveableStateProvider("asset/${state.assetId}") {
@@ -121,11 +137,7 @@ private fun BookContent(state: AppState, actions: AppActions) {
                     pending = state.draft != null,
                     openLedger = { assetTab = false },
                     openAssets = { assetTab = true },
-                    record = {
-                        val open = actions.openFullBook
-                        if (state.draft != null || open == null) actions.openEditor("expense")
-                        else open("/transactions/new?date=${state.date}")
-                    },
+                    record = { actions.openEditor("expense") },
                 )
             }
         }
@@ -152,7 +164,7 @@ private fun BookContent(state: AppState, actions: AppActions) {
 }
 
 @Composable
-private fun TopBar(state: AppState, actions: AppActions, onAccount: () -> Unit) {
+private fun TopBar(state: AppState, actions: AppActions, avatarUrl: String?, onAccount: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().padding(start = 19.dp, end = 8.dp, top = 5.dp, bottom = 8.dp),
@@ -168,7 +180,21 @@ private fun TopBar(state: AppState, actions: AppActions, onAccount: () -> Unit) 
         }
         if (state.signedIn) {
             IconButton(onClick = actions.refreshDay) { LineIcon(Glyph.Refresh, label = "새로고침") }
-            IconButton(onClick = onAccount) { LineIcon(Glyph.Account, label = "계정") }
+            IconButton(onClick = onAccount, modifier = Modifier.semantics { contentDescription = "계정" }) {
+                if (avatarUrl == null) {
+                    LineIcon(Glyph.Account)
+                } else {
+                    SubcomposeAsyncImage(
+                        model = avatarUrl,
+                        contentDescription = null,
+                        modifier = Modifier.size(32.dp).clip(CircleShape),
+                        contentScale = ContentScale.Crop,
+                        success = { SubcomposeAsyncImageContent(Modifier.testTag("clerk-profile-photo")) },
+                        loading = { LineIcon(Glyph.Account) },
+                        error = { LineIcon(Glyph.Account) },
+                    )
+                }
+            }
         }
     }
     HorizontalDivider(color = colors.outlineVariant)

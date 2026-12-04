@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +31,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -82,16 +87,13 @@ internal fun DayPage(state: AppState, actions: AppActions, openSearch: () -> Uni
     val date = asDate(state.date)
     val today = state.day?.today?.let(::asDate) ?: currentBookDay()
     val day = state.day?.takeIf { it.date == state.date }
+    var showOperations by rememberSaveable { mutableStateOf(false) }
+    if (showOperations) NativeOperationMenu({ showOperations = false }, actions.openEditor)
     Column(Modifier.fillMaxSize()) {
         DateHeading(date, today, actions.selectDate, openSearch)
         WeekStrip(date, today, actions.selectDate)
-        if (actions.openFullBook != null) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = { actions.openEditor("expense") }) { Text("빠른 기록") }
-            }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 11.dp), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = { showOperations = true }) { Text("다른 기록") }
         }
         LazyColumn(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 20.dp),
@@ -112,9 +114,6 @@ internal fun DayPage(state: AppState, actions: AppActions, openSearch: () -> Uni
                     ) {
                         Text("거래 내역", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                         TextButton(onClick = { actions.openCollection("month") }) { Text("월간 소비") }
-                        actions.openFullBook?.let { open ->
-                            TextButton(onClick = { open("/?date=${state.date}") }) { Text("전체 장부") }
-                        }
                     }
                 }
                 if (state.dayError != null) item { StatusCard("최신 내역을 확인하지 못했어요", state.dayError, "다시 시도", actions.refreshDay) }
@@ -273,9 +272,12 @@ internal fun LedgerTile(row: LedgerRow, open: (LedgerRow) -> Unit) {
 @Composable
 internal fun SearchPage(state: AppState, actions: AppActions, close: () -> Unit) {
     val focus = remember { FocusRequester() }
+    var filtersOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (state.query.isBlank()) focus.requestFocus() }
     Column(Modifier.fillMaxSize()) {
-        ReaderHeader("내역 검색", close = close)
+        ReaderHeader("내역 검색", close = close) {
+            TextButton(onClick = { filtersOpen = true }) { Text("기간·종류") }
+        }
         OutlinedTextField(
             state.query, actions.search, Modifier.fillMaxWidth().padding(16.dp).focusRequester(focus),
             singleLine = true, shape = FieldShape, label = { Text("거래명·상품·메모") },
@@ -284,6 +286,14 @@ internal fun SearchPage(state: AppState, actions: AppActions, close: () -> Unit)
                 if (state.query.isNotEmpty()) IconButton(onClick = { actions.search("") }) { LineIcon(Glyph.Close, label = "검색어 지우기") }
             },
         )
+        if (state.searchStart.isNotEmpty() || state.searchEnd.isNotEmpty() || state.searchCollection != "all") {
+            Text(
+                listOfNotNull(rangeLabel(state.searchStart, state.searchEnd),
+                    searchKinds.firstOrNull { it.first == state.searchCollection }?.second).joinToString(" · "),
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
         val results = state.searchRows.orEmpty()
         LazyColumn(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
@@ -292,7 +302,6 @@ internal fun SearchPage(state: AppState, actions: AppActions, close: () -> Unit)
             when {
                 state.searchLoading -> item { LoadingLedger("내역 찾는 중") }
                 state.searchError != null -> item { StatusCard("검색하지 못했어요", state.searchError, "다시 시도", { actions.search(state.query) }) }
-                state.query.isBlank() -> Unit
                 state.searchRows != null && results.isEmpty() -> item { StatusCard("일치하는 거래가 없어요") }
                 else -> itemsIndexed(results, key = { index, row -> "search/${row.kind}/${row.id}/$index" }) { _, row ->
                     LedgerTile(row, actions.openRecord)
@@ -300,13 +309,24 @@ internal fun SearchPage(state: AppState, actions: AppActions, close: () -> Unit)
             }
         }
     }
+    if (filtersOpen) {
+        DateRangeFilter(state.searchStart, state.searchEnd, state.searchCollection,
+            close = { filtersOpen = false }) { start, end, kind ->
+            filtersOpen = false
+            actions.setSearchFilters(start, end, kind ?: "all")
+        }
+    }
 }
 
 @Composable
 internal fun CollectionPage(state: AppState, actions: AppActions) {
     val data = state.collection
+    var rangeOpen by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        ReaderHeader(data?.title ?: "내역", close = actions.closeCollection)
+        ReaderHeader(data?.title ?: "내역", rangeLabel(data?.start.orEmpty(), data?.end.orEmpty()),
+            close = actions.closeCollection) {
+            if (data?.cardId != null) TextButton(onClick = { rangeOpen = true }) { Text("기간") }
+        }
         LazyColumn(
             contentPadding = PaddingValues(16.dp, 14.dp, 16.dp, 20.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp),
@@ -327,12 +347,84 @@ internal fun CollectionPage(state: AppState, actions: AppActions) {
                             }
                         }
                     }
-                    if (data.rows.isEmpty()) item { StatusCard("이 기간에 내역이 없어요") }
+                    itemsIndexed(data.actions, key = { index, action -> "collection-action/${action.draft.kind}/${action.draft.id}/$index" }) { _, action ->
+                        NativeActionTile(action.label, action.subtitle) { actions.editRecord(action.draft) }
+                    }
+                    if (data.rows.isEmpty() && data.actions.isEmpty()) item { StatusCard("이 기간에 내역이 없어요") }
                     itemsIndexed(data.rows, key = { index, row -> "collection/${row.kind}/${row.id}/$index" }) { _, row ->
                         LedgerTile(row, actions.openRecord)
                     }
                 }
             }
+        }
+    }
+    if (rangeOpen && data?.cardId != null) {
+        DateRangeFilter(data.start, data.end, close = { rangeOpen = false }) { start, end, _ ->
+            rangeOpen = false
+            actions.openCollection("card/" + data.cardId + "/" + start + "/" + end)
+        }
+    }
+}
+
+private val searchKinds = listOf("all" to "전체 기록", "expenses" to "지출", "operations" to "수입·이동·정산 등")
+
+private fun rangeLabel(start: String, end: String): String? =
+    if (start.isEmpty() && end.isEmpty()) null else (start.ifEmpty { "처음" }) + " ~ " + (end.ifEmpty { "현재까지" })
+
+@Composable
+private fun DateRangeFilter(
+    initialStart: String,
+    initialEnd: String,
+    collection: String? = null,
+    close: () -> Unit,
+    apply: (String, String, String?) -> Unit,
+) {
+    var start by rememberSaveable { mutableStateOf(initialStart) }
+    var end by rememberSaveable { mutableStateOf(initialEnd) }
+    var selected by rememberSaveable { mutableStateOf(collection.orEmpty()) }
+    val valid = start.isEmpty() || end.isEmpty() || start <= end
+    val pickStart = calendarAction(asDate(start)) { start = it.toString() }
+    val pickEnd = calendarAction(asDate(end)) { end = it.toString() }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(if (collection == null) "조회 기간" else "검색 조건") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = pickStart) { Text("시작일  " + start.ifEmpty { "선택" }) }
+                TextButton(onClick = pickEnd) { Text("종료일  " + end.ifEmpty { "선택" }) }
+                if (collection != null) {
+                    OperationSelect("기록 종류", selected, searchKinds, true) { selected = it }
+                }
+                if (!valid) Text("종료일은 시작일과 같거나 이후여야 해요.", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = { apply("", "", collection?.let { "all" }) }) { Text("초기화") } },
+        confirmButton = { TextButton(onClick = { apply(start, end, selected.takeIf { collection != null }) },
+            enabled = valid) { Text("적용") } },
+    )
+}
+
+@Composable
+internal fun NativeActionTile(title: String, subtitle: String, enabled: Boolean = true, open: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = open,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+        shape = PaperShape,
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = colors.primary)
+                if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            LineIcon(Glyph.Next, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
         }
     }
 }

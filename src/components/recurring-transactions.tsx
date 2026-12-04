@@ -1,5 +1,4 @@
 "use client";
-import { bookFetch } from "@/lib/android-book";
 
 import Link from "next/link";
 import { useState } from "react";
@@ -31,7 +30,7 @@ export function RecurringTransactions({ initialMonth }: { initialMonth: string }
     setEndingId(seriesId);
     setFeedback(null);
     try {
-      const response = await bookFetch("/api/recurring", {
+      const response = await fetch("/api/recurring", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ seriesId, month }),

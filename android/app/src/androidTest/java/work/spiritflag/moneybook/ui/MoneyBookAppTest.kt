@@ -1,6 +1,7 @@
 package work.spiritflag.moneybook.ui
 
 import android.graphics.Bitmap
+import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -21,6 +23,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
@@ -79,9 +82,23 @@ class MoneyBookAppTest {
             discardDraft = { state = state.copy(editorOpen = false, draft = null) },
             saveDraft = {},
         )
-        var openFullBook by mutableStateOf<((String) -> Unit)?>(null)
-        compose.setContent { MoneyBookApp(state, actions.copy(openFullBook = openFullBook)) }
+        val photo = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        val encoded = try {
+            photo.eraseColor(android.graphics.Color.BLUE)
+            val bytes = ByteArrayOutputStream()
+            photo.compress(Bitmap.CompressFormat.PNG, 100, bytes)
+            Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            photo.recycle()
+        }
+        compose.setContent { MoneyBookApp(state, actions, "data:image/png;base64,$encoded") }
 
+        val avatar = compose.onNodeWithTag("clerk-profile-photo", useUnmergedTree = true)
+        compose.waitUntil(10_000) { runCatching { avatar.fetchSemanticsNode() }.isSuccess }
+        avatar.assertIsDisplayed()
+        compose.onNodeWithContentDescription("계정").performClick()
+        compose.onNodeWithText("MoneyBook 계정").assertIsDisplayed()
+        compose.onNodeWithText("닫기").performClick()
         compose.onNodeWithText(lunch.title).assertIsDisplayed()
         saveScreenshot("ledger")
 
@@ -110,14 +127,6 @@ class MoneyBookAppTest {
             assertEquals("2700", state.draft?.amount)
         }
         saveScreenshot("draft")
-
-        var openedPath: String? = null
-        compose.runOnIdle {
-            actions.discardDraft()
-            openFullBook = { openedPath = it }
-        }
-        compose.onNodeWithText("기록").performClick()
-        compose.runOnIdle { assertEquals("/transactions/new?date=$date", openedPath) }
     }
 
     private fun saveScreenshot(name: String) {

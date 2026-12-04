@@ -38,7 +38,6 @@ import { saveOperation, operationsKey } from "@/lib/use-operations";
 import { ledgerKey } from "@/lib/use-expenses";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useEditorDraft } from "@/lib/use-editor-draft";
-import { useAndroidBook } from "@/lib/android-book";
 import { newTransitLeg } from "@/lib/transit";
 import { defaultTransitAsset } from "@/lib/transit-assets";
 import { normalizeTransitOperation } from "@/lib/operations";
@@ -81,7 +80,6 @@ export function OperationForm({
   const currencyDefinitions = useCurrencies();
   const currencies = currencyDefinitions.options;
   const router = useRouter();
-  const android = useAndroidBook();
   const editorDraft = useEditorDraft<OperationInput>(
     JSON.stringify(["operation", existing?.id ?? null, existing ? null : draftScope ?? [kind, source, initialStatement ?? null]]),
     () => {
@@ -134,7 +132,6 @@ export function OperationForm({
   const hasInstallmentPayment = !!cancelExpense?.installmentMonths && cancelStatements.some(op => op.verified && op.payment);
   const settlingInstallment = !!cancelExpense?.installmentMonths && value.cancelRoute !== "exclude";
   const refundable = kind === "cancel" && cancelExpense?.installmentMonths ? installmentRefundableAmount(cancelExpense, book.operations, existing?.id, value.date) : 0;
-  if (kind === "statement" && android) return <p className="rounded-xl bg-secondary/50 p-4 text-sm">카드 명세서 작성과 검산은 웹의 카드 관리에서 할 수 있어요.</p>;
   if (kind === "cancel" && !existing && !editorDraft.pending && cancelExpense && cancelled(cancelExpense.id, book.operations) && refundable <= 0) {
     return <p className="rounded-xl bg-secondary/50 p-4 text-sm">
       {cancelExpense.title} 매출은 이미 전액 취소됐어요.{" "}

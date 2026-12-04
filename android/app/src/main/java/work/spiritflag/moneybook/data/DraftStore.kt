@@ -57,6 +57,10 @@ internal fun ExpenseDraft.toJson(): JSONObject = JSONObject()
     .put("memo", memo).put("revision", revision ?: JSONObject.NULL).put("kind", kind)
     .put("toAssetId", toAssetId ?: JSONObject.NULL).put("received", received ?: JSONObject.NULL)
     .put("currency", currency ?: JSONObject.NULL).put("paymentName", paymentName ?: JSONObject.NULL)
+    .put("receipt", receipt?.toJson() ?: JSONObject.NULL)
+    .put("expenseDetails", expenseDetails?.toJson() ?: JSONObject.NULL)
+    .put("paymentLocked", paymentLocked).put("installmentLocked", installmentLocked)
+    .put("operationJson", operationJson ?: JSONObject.NULL)
 
 internal fun JSONObject.toDraft() = ExpenseDraft(
     id = getString("id"),
@@ -73,6 +77,11 @@ internal fun JSONObject.toDraft() = ExpenseDraft(
     received = stringOrNull("received"),
     currency = stringOrNull("currency"),
     paymentName = stringOrNull("paymentName"),
+    receipt = optJSONObject("receipt")?.toReceipt(),
+    expenseDetails = optJSONObject("expenseDetails")?.toExpenseDetails(getString("date")),
+    paymentLocked = optBoolean("paymentLocked"),
+    installmentLocked = optBoolean("installmentLocked"),
+    operationJson = stringOrNull("operationJson"),
 )
 
 internal fun JSONObject.stringOrNull(key: String): String? = if (isNull(key)) null else getString(key)

@@ -1,5 +1,4 @@
 "use client";
-import { bookFetch } from "@/lib/android-book";
 import Link from "next/link";
 import useSWR from "swr";
 import type { LoanSample, LoanSummary } from "@/lib/loan";
@@ -8,7 +7,7 @@ import { LoanDetail } from "./loan-detail";
 import { LedgerState } from "./ledger-state";
 
 async function readLoans(url: string) {
-  const response = await bookFetch(url, { cache: "no-store" });
+  const response = await fetch(url, { cache: "no-store" });
   const body = await response.json();
   if (!response.ok) throw Object.assign(new Error(body.message ?? "대출을 불러오지 못했어요."), { status: response.status });
   return body;

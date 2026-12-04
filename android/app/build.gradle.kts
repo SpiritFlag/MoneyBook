@@ -22,8 +22,8 @@ android {
         applicationId = "work.spiritflag.moneybook"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "MONEYBOOK_BASE_URL", quotedConfig(moneyBookBaseUrl.get()))
         buildConfigField("String", "CLERK_PUBLISHABLE_KEY", quotedConfig(moneyBookClerkKey.get()))
@@ -55,8 +55,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("com.clerk:clerk-android-api:1.2.1")
-    implementation("androidx.webkit:webkit:1.15.0")
-    implementation("com.squareup.okhttp3:okhttp:5.4.0")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation("androidx.room:room-runtime:2.8.5")
+    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
 
     androidTestImplementation(platform("androidx.compose:compose-bom:2026.11.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")

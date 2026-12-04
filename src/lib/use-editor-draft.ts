@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useBookAccount } from "./android-book";
+import { useBookAccount } from "./book-account";
 
 const draftEvent = "moneybook:editor-draft";
 

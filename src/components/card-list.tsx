@@ -1,18 +1,14 @@
-"use client";
-
 import Link from "next/link";
-import { useAndroidBook } from "@/lib/android-book";
 import type { Card } from "@/lib/card";
 import { cardActivity, cardStatements, statementPaymentSummary } from "@/lib/card-activity";
 import { formatMinor } from "@/lib/expense";
 import type { BookData, Operation } from "@/lib/operations";
 
 function StatementSummary({ statement, book }: { statement?: Operation; book: BookData }) {
-  const android = useAndroidBook();
   if (!statement) return <p className="mt-3 text-sm text-muted-foreground">아직 기록한 명세서가 없어요.</p>;
 
   const { status, billedAmount, withdrawalAmount, withdrawalLabel } = statementPaymentSummary(statement, book);
-  return <Link href={`/records/${statement.id}${statement.verified || android ? "" : "/edit"}`}
+  return <Link href={`/records/${statement.id}${statement.verified ? "" : "/edit"}`}
     className="transaction-link mt-3 block rounded-xl bg-card px-4 py-3">
     <span className="text-xs text-muted-foreground">{statement.month} 명세서</span>
     <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">

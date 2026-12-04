@@ -3,8 +3,8 @@ import { parseDateQuery, todayInBook, todayInSeoul } from "@/lib/date";
 import { RepositoryError } from "@/lib/expense-repository";
 import { localFailure, localJson, readLocalBody, requireLocal } from "@/lib/local-api";
 import {
-  mobileAsset, mobileDay, mobileDraftSchema, mobileMonth, mobileRecord,
-  mobileRecordKey, mobileSearch, mobileSection, saveMobileDraft,
+  mobileAsset, mobileCard, mobileDay, mobileDraftSchema, mobileEditorOptions, mobileLoanPayments, mobileMonth, mobileOperationDefaults,
+  mobileRecord, mobileRecordKey, mobileSearch, mobileSection, saveMobileDraft, trashMobileRecord,
 } from "@/lib/mobile-book";
 import { createNeonBookSnapshotReader, createNeonRepository } from "@/lib/neon-repository";
 
@@ -40,6 +40,7 @@ export async function GET(request: Request) {
     const record = params.get("record");
     const kind = params.get("kind");
     const asset = params.get("asset");
+    const card = params.get("card");
     const month = params.get("month");
     const section = params.get("section");
     const query = params.get("q");
@@ -50,14 +51,22 @@ export async function GET(request: Request) {
     if (month !== null) validDate(month + "-01");
     if (query !== null && (query.length > 120 || (start && end && start > end)))
       throw new RepositoryError("검색어와 조회 기간을 확인해 주세요.", 400);
-    const { book } = await createNeonBookSnapshotReader(userId, connection)();
     const now = new Date();
+    const operation = params.get("operation");
+    if (operation !== null) return localJson(mobileOperationDefaults(operation, date ?? todayInSeoul(now)));
+    const { book } = await createNeonBookSnapshotReader(userId, connection)();
+    if (params.get("editor") === "1") return localJson(mobileEditorOptions(book));
+    const loanPayments = params.get("loanPayments");
+    if (loanPayments !== null) return localJson(mobileLoanPayments(book, loanPayments));
     if (record && validKind) return localJson(mobileRecord(book, record, kind));
-    if (asset) return localJson(mobileAsset(book, asset, date ?? todayInSeoul(now)));
+    if (asset) return localJson(mobileAsset(
+      book, asset, date ?? todayInSeoul(now), params.get("assetMonth"), params.get("assetKind") ?? "all",
+    ));
+    if (card !== null) return localJson(mobileCard(book, card, start, end));
+    if (section !== null) return localJson(mobileSection(book, section, month ?? undefined));
     if (month !== null) return localJson(mobileMonth(book, month));
-    if (section !== null) return localJson(mobileSection(book, section));
-    if (query !== null) return localJson(mobileSearch(book, query, start, end));
-    return localJson(mobileDay(book, date ?? todayInBook(now), now));
+    if (query !== null) return localJson(mobileSearch(book, query, start, end, params.get("collection") ?? undefined));
+    return localJson(mobileDay(book, date ?? todayInBook(now), now, params.get("offline") === "1"));
   } catch (error) {
     return localFailure(error);
   }
@@ -70,7 +79,10 @@ export async function POST(request: Request) {
     if (!draft.success) return localJson({ message: draft.error.issues[0].message }, 400);
     const { book } = await createNeonBookSnapshotReader(userId, connection)();
     const saved = await saveMobileDraft(book, createNeonRepository(userId, connection), draft.data);
-    return localJson(saved, draft.data.revision === undefined ? 201 : 200);
+    const newRecord = ["expense", "income", "transfer", "operation", "asset", "card", "currency", "loan-payment", "template-copy"]
+      .includes(draft.data.kind);
+    const created = newRecord && (!("revision" in draft.data) || draft.data.revision == null);
+    return localJson(saved, created ? 201 : 200);
   } catch (error) {
     return localFailure(error);
   }
@@ -81,14 +93,10 @@ export async function DELETE(request: Request) {
     const { userId, connection } = await mobileAccount(request);
     const record = mobileRecordKey.safeParse(await readLocalBody(request));
     if (!record.success) return localJson({ message: record.error.issues[0].message }, 400);
-    const { id, kind, revision } = record.data;
-    if (kind === "operation") {
-      const { book } = await createNeonBookSnapshotReader(userId, connection)();
-      if (book.operations.some(operation => operation.id === id && operation.kind === "statement"))
-        throw new RepositoryError("카드 명세서는 웹에서 관리해 주세요.", 400);
-    }
-    await createNeonRepository(userId, connection).moveToTrash(kind, id, revision);
-    return localJson({ id, kind });
+    const read = async () => (await createNeonBookSnapshotReader(userId, connection)()).book;
+    return localJson(await trashMobileRecord(
+      await read(), createNeonRepository(userId, connection), record.data, read,
+    ));
   } catch (error) {
     return localFailure(error);
   }
