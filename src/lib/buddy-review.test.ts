@@ -91,8 +91,9 @@ test("브라우저 콘텐츠는 읽기 전용이며 태그·멘트·기준시각
 
 test("새 MCP는 폐기된 평가 조회·저장을 노출하지 않는다", async () => {
   const owner = fixture();
-  const config = { resource: "https://moneybook.example/mcp", issuer: "https://clerk.example", clientId: "https://chatgpt.com/oauth/client.json" };
-  const token: OAuthAccessToken = { subject: "user_owner", clientId: config.clientId, scopes: ["profile"], aud: [config.resource], revoked: false, expired: false, expiration: 4_000_000_000 };
+  const clientId = "https://chatgpt.com/oauth/client.json";
+  const config = { resource: "https://moneybook.example/mcp", issuer: "https://clerk.example", allowedClientIds: new Set([clientId]) };
+  const token: OAuthAccessToken = { subject: "user_owner", clientId, scopes: ["profile"], aud: [config.resource], revoked: false, expired: false, expiration: 4_000_000_000 };
   const handler = withMcpAuth(createMoneybookMcpHandler(async () => ({ book: structuredClone(owner.book), revision: "1" })), async (_, bearer) => bearer ? oauthIdentity(token, bearer, config) : undefined, mcpAuthOptions(config));
   const client = new Client({ name: "readonly-test", version: "1" });
   await client.connect(new StreamableHTTPClientTransport(new URL(config.resource), { requestInit: { headers: { authorization: "Bearer owner" } }, fetch: async (input, init) => handler(new Request(input, init)) }));

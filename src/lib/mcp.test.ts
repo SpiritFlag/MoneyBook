@@ -12,22 +12,52 @@ import { seedExpenses } from "./seed-expenses";
 import * as query from "./mcp-queries";
 import { exampleLoan, exampleCreditLoan } from "./loan-sample";
 
-const config = { resource: "https://moneybook.example/mcp", issuer: "https://clerk.example", clientId: "https://chatgpt.com/oauth/client.json" };
-const token: OAuthAccessToken = { subject: "user_owner", clientId: config.clientId, scopes: ["profile", "offline_access"], aud: [config.resource], revoked: false, expired: false, expiration: 4_000_000_000 };
+const chatGpt = "https://chatgpt.com/oauth/client.json";
+const muse = "muse-test-client";
+const endpoints = { MCP_RESOURCE_URL: "https://moneybook.example/mcp", CLERK_AUTHORIZATION_SERVER: "https://clerk.example" };
+const config = mcpConfig({ ...endpoints, CLERK_OAUTH_ALLOWED_CLIENT_IDS: [chatGpt, muse].join(",") });
+const token: OAuthAccessToken = { subject: "user_owner", clientId: chatGpt, scopes: ["profile", "offline_access"], aud: [config.resource], revoked: false, expired: false, expiration: 4_000_000_000 };
 const stamp = { revision: 1, createdAt: "2026-10-18T00:00:00Z", updatedAt: "2026-10-18T00:00:00Z" };
 function fixture(): Book { return storedSchema.parse({ version: 1, expenses: structuredClone(seedExpenses), assets: [], operations: [] }); }
 function operation(kind: Operation["kind"], id: string, fields: Partial<Operation> = {}): Operation {
   return { ...newOperation(kind, "2026-10-18"), id, ...stamp, ...fields };
 }
 
+test("MCP OAuth accepts only the exact ChatGPT and Muse IDs in the configured list", () => {
+  const clients = mcpConfig({
+    ...endpoints,
+    CLERK_OAUTH_ALLOWED_CLIENT_IDS: [chatGpt, "", muse, muse, ""].join(" , "),
+    CLERK_OAUTH_CLIENT_ID: "legacy-client",
+  });
+  assert.deepEqual(clients.allowedClientIds, new Set([chatGpt, muse]));
+  for (const clientId of [chatGpt, muse]) {
+    const identity = oauthIdentity({ ...token, clientId }, "opaque", clients);
+    assert.equal(identity?.clientId, clientId);
+    assert.equal(mcpUserId(identity), token.subject);
+  }
+  for (const clientId of ["legacy-client", "unregistered", muse.toUpperCase(), muse + "-extra", chatGpt + "/", ""]) {
+    assert.equal(oauthIdentity({ ...token, clientId }, "opaque", clients), undefined);
+  }
+});
+
+test("MCP OAuth supports a single legacy client and fails closed on invalid explicit lists", () => {
+  const legacy = { ...endpoints, CLERK_OAUTH_CLIENT_ID: " " + chatGpt + " " };
+  assert.deepEqual(mcpConfig(legacy).allowedClientIds, new Set([chatGpt]));
+  assert.equal(oauthIdentity({ ...token, clientId: muse }, "opaque", mcpConfig(legacy)), undefined);
+  assert.deepEqual(mcpConfig({ ...endpoints, CLERK_OAUTH_CLIENT_ID: "one,two" }).allowedClientIds, new Set(["one,two"]));
+  assert.throws(() => mcpConfig(endpoints));
+  for (const value of ["", " , , ", "[SENSITIVE]", chatGpt + ",*", chatGpt + ",<MUSE_CLIENT_ID>"]) {
+    assert.throws(() => mcpConfig({ ...legacy, CLERK_OAUTH_ALLOWED_CLIENT_IDS: value }));
+  }
+});
+
 test("MCP OAuth: resource/client/user/expiration/revocation checks and no session/shared-secret fallback", () => {
   assert.equal(mcpUserId(oauthIdentity(token, "opaque", config)), "user_owner");
   for (const fields of [{ aud: undefined }, { aud: ["https://other.example/mcp"] }, { aud: ["https://moneybook.example/api/mcp"] }, { clientId: "other-universe-app" }, { subject: "org_other" }, { expiration: null }, { expiration: NaN }, { expiration: 1 }, { revoked: true }, { expired: true }]) assert.equal(oauthIdentity({ ...token, ...fields }, "opaque", config), undefined);
-  assert.deepEqual(mcpConfig({ MCP_RESOURCE_URL: config.resource, CLERK_AUTHORIZATION_SERVER: config.issuer, CLERK_OAUTH_CLIENT_ID: config.clientId }), config);
-  assert.throws(() => mcpConfig({ MCP_RESOURCE_URL: "https://moneybook.example/api/mcp", CLERK_AUTHORIZATION_SERVER: config.issuer, CLERK_OAUTH_CLIENT_ID: config.clientId }));
+  assert.throws(() => mcpConfig({ MCP_RESOURCE_URL: "https://moneybook.example/api/mcp", CLERK_AUTHORIZATION_SERVER: config.issuer, CLERK_OAUTH_CLIENT_ID: chatGpt }));
   assert.throws(() => mcpUserId(undefined));
   assert.throws(() => mcpConfig({ MCP_AUTH_MODE: "secret", MCP_SECRET: "fallback" }));
-  assert.throws(() => mcpConfig({ MCP_RESOURCE_URL: "https://evil.example/other", CLERK_AUTHORIZATION_SERVER: config.issuer, CLERK_OAUTH_CLIENT_ID: config.clientId }));
+  assert.throws(() => mcpConfig({ MCP_RESOURCE_URL: "https://evil.example/other", CLERK_AUTHORIZATION_SERVER: config.issuer, CLERK_OAUTH_CLIENT_ID: chatGpt }));
 });
 
 test("MCP protocol: SDK discovery, all read tools, validation, account isolation and resource guide", async () => {
@@ -37,11 +67,12 @@ test("MCP protocol: SDK discovery, all read tools, validation, account isolation
   let reads = 0;
   const handler = withMcpAuth(createMoneybookMcpHandler(async user => { reads++; return { book: structuredClone(user === "user_owner" ? owner : outsider), revision: "7" }; }), async (_, bearer) => {
     if (bearer === "owner") return oauthIdentity(token, bearer, config);
-    if (bearer === "other") return oauthIdentity({ ...token, subject: "user_other" }, bearer, config);
-    if (bearer === "no-scope") return oauthIdentity({ ...token, scopes: [] }, bearer, config);
+    if (bearer === "other") return oauthIdentity({ ...token, clientId: muse, subject: "user_other" }, bearer, config);
+    if (bearer === "no-scope") return oauthIdentity({ ...token, clientId: muse, scopes: [] }, bearer, config);
+    if (bearer === "unlisted") return oauthIdentity({ ...token, clientId: "unlisted-client" }, bearer, config);
     return undefined;
   }, mcpAuthOptions(config));
-  for (const bearer of [undefined, "bad-token", "no-scope"]) {
+  for (const bearer of [undefined, "bad-token", "unlisted", "no-scope"]) {
     const response = await handler(new Request(config.resource, { method: "POST", headers: { "content-type": "application/json", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) }, body: "{}" }));
     assert.equal(response.status, bearer === "no-scope" ? 403 : 401);
     assert.match(response.headers.get("www-authenticate") ?? "", /oauth-protected-resource/);

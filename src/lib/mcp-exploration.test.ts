@@ -162,8 +162,9 @@ test("반복 시리즈는 금액·간격·미기록을 구분한다", () => {
 test("실제 SDK 호출: 첫 탐색→증가 분류 검색→원거래/보험 연결→revision 변경 감지", async () => {
   const book = fixture(), before = JSON.stringify(book);
   let revision = "8", reads = 0;
-  const config = { resource: "https://moneybook.example/mcp", issuer: "https://clerk.example", clientId: "https://chatgpt.com/oauth/client.json" };
-  const handler = withMcpAuth(createMoneybookMcpHandler(async user => { reads++; assert.equal(user, "user_test"); return { book: structuredClone(book), revision }; }, () => now), async (_, bearer) => bearer ? oauthIdentity({ subject: "user_test", clientId: config.clientId, scopes: ["profile"], aud: [config.resource], revoked: false, expired: false, expiration: 4000000000 }, bearer, config) : undefined, mcpAuthOptions(config));
+  const clientId = "https://chatgpt.com/oauth/client.json";
+  const config = { resource: "https://moneybook.example/mcp", issuer: "https://clerk.example", allowedClientIds: new Set([clientId]) };
+  const handler = withMcpAuth(createMoneybookMcpHandler(async user => { reads++; assert.equal(user, "user_test"); return { book: structuredClone(book), revision }; }, () => now), async (_, bearer) => bearer ? oauthIdentity({ subject: "user_test", clientId, scopes: ["profile"], aud: [config.resource], revoked: false, expired: false, expiration: 4000000000 }, bearer, config) : undefined, mcpAuthOptions(config));
   const server = createServer(async (request, response) => {
     try {
       const chunks: Buffer[] = [];
