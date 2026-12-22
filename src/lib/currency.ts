@@ -3,6 +3,7 @@ import { z } from "zod";
 export const currencies = {
   KRW: { label: "원 · KRW", unit: "원", digits: 0 },
   USD: { label: "미국 달러 · USD", unit: "USD", digits: 2 },
+  HKD: { label: "홍콩 달러 · HKD", unit: "HKD", digits: 2 },
   EUR: { label: "유로 · EUR", unit: "EUR", digits: 2 },
   JPY: { label: "일본 엔 · JPY", unit: "JPY", digits: 0 },
   MYR: { label: "말레이시아 링깃 · MYR", unit: "MYR", digits: 2 },
@@ -20,9 +21,12 @@ export function currencyInfo(currency: Currency, definitions: readonly GameCurre
   const unit = definition?.unit ?? base.unit;
   return { label: name === unit || name.endsWith(` · ${unit}`) ? name : `${name} · ${unit}`, unit, digits: base.digits };
 }
+// 정식 통화로 추가되기 전에 만든 재화 정의는 계속 읽고 수정할 수 있다.
+export function isLegacyGameCurrencyCode(code: string) {
+  return code === "MYR" || code === "HKD";
+}
 export const gameCurrencyInputSchema = z.object({
-  // MYR was previously accepted as a custom code. Keep existing definitions readable and editable.
-  code: currencySchema.refine(v => v === "MCASH" || v === "RC" || v === "MYR" || isCustomCurrency(v), "게임 재화만 정의할 수 있어요."),
+  code: currencySchema.refine(v => v === "MCASH" || v === "RC" || isLegacyGameCurrencyCode(v) || isCustomCurrency(v), "게임 재화만 정의할 수 있어요."),
   name: z.string().trim().min(1, "게임 재화 명칭을 입력해 주세요.").max(60).optional(),
   unit: z.string().trim().min(1, "표시 약어를 입력해 주세요.").max(20).optional(),
   fixedRate: z.string().regex(/^\d{1,9}(?:\.\d{1,8})?$/, "고정 환율은 정수 9자리·소수 8자리까지 입력해 주세요."),
