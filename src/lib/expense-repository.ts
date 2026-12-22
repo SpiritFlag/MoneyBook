@@ -1,5 +1,6 @@
 import { isCustomCurrency, gameCurrencySchema, gameCurrencyInputSchema } from "./currency";
 import { toMinor } from "./expense";
+import { checkExpenseTimes } from "./expense-time";
 import { valueInWon } from "./asset";
 import { cardInputSchema, cardSchema, type CardInput } from "./card";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -83,7 +84,10 @@ export function createBookRepository(storage: BookStorage) {
       if (book.trash?.some(t => t.expenses.some(e => e.id === id))) throw new RepositoryError("휴지통에 있는 거래예요. 먼저 복원해 주세요.", 409);
       if (input.topup?.debitCardId !== undefined) input = { ...input, topup: { ...input.topup, fromId: debitSource(input.topup.debitCardId, input.topup.fromId, book) } };
       if (input.useKind === "period") input = { ...input, useTime: null, useTimeFollowsPayment: false };
-      else if (input.useTimeFollowsPayment === true) input = { ...input, useTime: input.time };
+      else if (input.useTimeFollowsPayment === true && !input.paymentLocal && !input.useLocal) input = { ...input, useTime: input.time };
+      // Linked wall times may map to different Seoul times across a DST change.
+      try { checkExpenseTimes(input); }
+      catch (error) { throw new RepositoryError(error instanceof Error ? error.message : "시간대를 확인해 주세요.", 400); }
       for (const code of [input.currency, input.receiptCurrency]) if (isCustomCurrency(code) && !book.gameCurrencies.some(c => c.code === code)) throw new RepositoryError("먼저 게임 재화를 등록해 주세요.", 400);
       const definition = book.gameCurrencies.find(c => c.code === input.currency);
       if (definition) {

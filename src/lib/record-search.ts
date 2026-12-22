@@ -1,9 +1,10 @@
 import { categories, type Currency } from "./expense";
+import { formatLocalEvent } from "./expense-time";
 import { incomeCategories, operationLabels, type BookData } from "./operations";
 
 export type RecordSearchQuery = { query: string; start: string; end: string; collection: string };
 export type RecordSearchRow = {
-  id: string; href: string; title: string; label: string; date: string;
+  id: string; href: string; title: string; label: string; date: string; localPayment?: string;
   amount: string; currency: Currency; context: string; memo: string;
 };
 const normalize = (text: string) => text.normalize("NFKC").toLocaleLowerCase("ko-KR");
@@ -30,7 +31,8 @@ export function searchBookRecords(book: BookData, query: RecordSearchQuery): Rec
       ...expense.adjustments.map(adjustment => adjustment.name),
     ])) continue;
     rows.push({ id: `expense:${expense.id}`, href: `/transactions/${encodeURIComponent(expense.id)}`, title: expense.title,
-      label: `지출 · ${label}`, date: expense.paymentDate, amount: expense.paidAmount, currency: expense.currency, context, memo: expense.memo });
+      label: `지출 · ${label}`, date: expense.paymentDate, localPayment: formatLocalEvent(expense, "payment") ?? undefined,
+      amount: expense.paidAmount, currency: expense.currency, context, memo: expense.memo });
   }
   if (query.collection !== "expenses") for (const operation of book.operations) {
     const dates = [operation.date, ...operation.rows.map(row => row.date), ...(operation.payment ? [operation.payment.date] : []),

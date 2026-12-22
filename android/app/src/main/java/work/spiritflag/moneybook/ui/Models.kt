@@ -1,5 +1,7 @@
 package work.spiritflag.moneybook.ui
 
+import work.spiritflag.moneybook.data.KOREA_ZONE
+
 data class LedgerRow(
     val id: String,
     val title: String,
@@ -145,6 +147,8 @@ data class ExpenseDetailsDraft(
     val useDateFollowsPayment: Boolean = true,
     val useTime: String? = null,
     val useTimeFollowsPayment: Boolean = true,
+    val paymentTimeZone: String = KOREA_ZONE,
+    val useTimeZone: String = paymentTimeZone,
     val useEnd: String? = null,
     val allocation: String = "start",
     val shared: Boolean = false,

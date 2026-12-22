@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+import work.spiritflag.moneybook.data.expenseTimeProblem
 
 internal fun ExpenseDraft.details() = expenseDetails ?: ExpenseDetailsDraft(useDate = date, useTime = time)
 
@@ -43,7 +44,16 @@ internal fun ExpenseDraft.withPaymentTime(time: String?): ExpenseDraft {
     ))
 }
 
+internal fun ExpenseDraft.withPaymentTimeZone(zone: String): ExpenseDraft {
+    val value = details()
+    return copy(expenseDetails = value.copy(
+        paymentTimeZone = zone,
+        useTimeZone = if (value.useKind == "period" || value.useTimeFollowsPayment) zone else value.useTimeZone,
+    ))
+}
+
 internal fun ExpenseDraft.detailsProblem(currency: CurrencyChoice, card: Boolean): String? {
+    expenseTimeProblem()?.let { return it }
     val value = expenseDetails ?: return null
     if (value.useKind == "period") {
         val start = runCatching { LocalDate.parse(value.useDate) }.getOrNull()
@@ -137,12 +147,21 @@ internal fun ExpenseUsageEditor(draft: ExpenseDraft, day: DayData?, enabled: Boo
             ToggleLine("매월 반복", details.monthlyRecurring, enabled) { update(details.copy(monthlyRecurring = it)) }
         } else {
             ToggleLine("이용 시각을 결제와 같게", details.useTimeFollowsPayment, enabled) { same ->
-                update(details.copy(useTimeFollowsPayment = same, useTime = if (same) draft.time else details.useTime))
+                update(details.copy(
+                    useTimeFollowsPayment = same, useTime = if (same) draft.time else details.useTime,
+                    useTimeZone = if (same) details.paymentTimeZone else details.useTimeZone,
+                    orderReference = details.orderReference.takeUnless { same && draft.time != null },
+                ))
             }
             if (!details.useTimeFollowsPayment) {
                 NativeTimeField("이용 시각 (선택)", details.useTime, enabled) {
                     update(details.copy(useTime = it, orderReference = details.orderReference.takeIf { _ -> it == null }))
                 }
+                ExpenseTimeZoneField("이용", details.useDate, details.useTime, details.useTimeZone, enabled) {
+                    update(details.copy(useTimeZone = it))
+                }
+            } else if (!details.useDateFollowsPayment) {
+                ExpenseTimePreview(details.useDate, draft.time, details.paymentTimeZone)
             }
             if (details.useTime == null && (references.isNotEmpty() || details.orderReference != null)) {
                 ChoiceField("시각 미확인 · 순서 기준 거래",
@@ -160,8 +179,13 @@ internal fun ExpenseUsageEditor(draft: ExpenseDraft, day: DayData?, enabled: Boo
         "kind" -> PickDialog("이용 방식", listOf(PickItem("once", "일회성 이용"), PickItem("period", "기간형 이용")),
             details.useKind, { dialog = "" }) { kind ->
             if (kind == details.useKind) return@PickDialog
-            update(if (kind == "period") details.copy(useKind = kind, useTime = null, useTimeFollowsPayment = false, orderReference = null)
-            else details.copy(useKind = kind, monthlyRecurring = false, useTime = draft.time, useTimeFollowsPayment = true))
+            update(if (kind == "period") details.copy(
+                useKind = kind, useTime = null, useTimeFollowsPayment = false, useTimeZone = details.paymentTimeZone,
+                orderReference = null,
+            ) else details.copy(
+                useKind = kind, monthlyRecurring = false, useTime = draft.time, useTimeFollowsPayment = true,
+                useTimeZone = details.paymentTimeZone,
+            ))
         }
         "allocation" -> PickDialog("월간 소비 반영", allocationOptions, details.allocation, { dialog = "" }) {
             update(details.copy(allocation = it))
@@ -305,7 +329,7 @@ internal fun ExpenseTopupEditor(
                 val date = asDate(topup.date)
                 ChoiceField("충전일", date.format(spokenDay), enabled, Glyph.Calendar,
                     calendarAction(date) { patch(topup.copy(date = it.toString())) })
-                NativeTimeField("충전 시각 (선택)", topup.time, enabled) { patch(topup.copy(time = it)) }
+                NativeTimeField("충전 시각 (한국, 선택)", topup.time, enabled) { patch(topup.copy(time = it)) }
             }
             val won = if (currency.id == "KRW" || currency.fixedRate != null) null else convertedToWon(draft.amount, topup.rate)
             if (won != null) TextButton(onClick = {

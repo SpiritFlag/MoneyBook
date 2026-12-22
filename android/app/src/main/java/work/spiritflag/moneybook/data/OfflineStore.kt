@@ -75,6 +75,19 @@ internal data class QueuedChange(
     }
 }
 
+// A server missing a capability must not block unrelated writes or permanently reject the draft.
+internal class SyncPass {
+    private val deferred = mutableSetOf<String>()
+
+    fun next(changes: List<QueuedChange>): QueuedChange? =
+        changes.firstOrNull { it.state == ChangeState.QUEUED && it.id !in deferred }
+
+    fun defer(change: QueuedChange, error: ExpenseTimeZonesUnavailable): QueuedChange {
+        deferred.add(change.id)
+        return change.copy(error = error.message)
+    }
+}
+
 /**
  * The account pointer, pending writes, and server projections are stored in
  * separate namespaces. Cache eviction never touches pending changes.

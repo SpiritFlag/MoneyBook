@@ -91,7 +91,7 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
     }
     var showAdvanced by rememberSaveable(draft.id) {
         mutableStateOf(draft.expenseDetails?.let {
-            it.useKind == "period" || !it.useDateFollowsPayment || it.shared || it.topup != null ||
+            it.useKind == "period" || !it.useDateFollowsPayment || !it.useTimeFollowsPayment || it.shared || it.topup != null ||
                 it.installmentMonths != null || it.krwAmount != null
         } == true)
     }
@@ -188,6 +188,11 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
                     })
                     NativeTimeField(if (expense) "결제 시각 (선택)" else "시각 (선택)", draft.time, !working) {
                         change(draft.withPaymentTime(it))
+                    }
+                    if (expense) {
+                        ExpenseTimeZoneField("결제", draft.date, draft.time, draft.details().paymentTimeZone, !working) {
+                            change(draft.withPaymentTimeZone(it))
+                        }
                     }
                     if (!working && day == null && state.dayError != null) {
                         TextButton(onClick = actions.refreshDay) { Text("결제수단·분류 다시 불러오기") }
@@ -380,7 +385,9 @@ internal data class PickItem(val id: String, val label: String, val hint: String
 internal fun PickDialog(title: String, items: List<PickItem>, selected: String?, close: () -> Unit, choose: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     var query by rememberSaveable(title) { mutableStateOf("") }
-    val filtered = items.filter { it.label.contains(query.trim(), ignoreCase = true) }
+    val filtered = items.filter {
+        it.label.contains(query.trim(), ignoreCase = true) || it.hint?.contains(query.trim(), ignoreCase = true) == true
+    }
     AlertDialog(
         onDismissRequest = close, title = { Text(title) },
         text = {

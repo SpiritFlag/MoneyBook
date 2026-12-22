@@ -6,3 +6,4 @@
 *.jks
 *.keystore
 *.apk
+!/app/src/test/java/work/spiritflag/moneybook/data/

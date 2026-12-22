@@ -4,11 +4,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import work.spiritflag.moneybook.ui.ExpenseDetailsDraft
 import work.spiritflag.moneybook.ui.ExpenseDraft
 import java.util.UUID
 
@@ -37,6 +39,48 @@ class LedgerTimeTest {
         val cleared = JSONObject(api.prepareSave(draft.copy(time = "")))
         assertTrue(cleared.has("time"))
         assertTrue(cleared.isNull("time"))
+    }
+
+    @Test
+    fun keepsLocalClocksAndZonesAcrossOfflineDraftAndWireFormat() {
+        val details = ExpenseDetailsDraft(
+            useDate = "2026-12-05", useDateFollowsPayment = false, useTime = "03:59", useTimeFollowsPayment = false,
+            paymentTimeZone = "Asia/Kuching", useTimeZone = "America/Los_Angeles",
+        )
+        val original = draft.copy(time = "23:45", expenseDetails = details)
+        val restored = JSONObject(original.toJson().toString()).toDraft()
+        assertEquals(original, restored)
+        val body = JSONObject(api.prepareSave(restored))
+        val wire = body.getJSONObject("expenseDetails")
+        assertTrue(body.requiresExpenseTimeZones())
+        assertEquals("2026-12-04", body.getString("date"))
+        assertEquals("23:45", body.getString("time"))
+        assertEquals("Asia/Kuching", wire.getString("paymentTimeZone"))
+        assertEquals("2026-12-05", wire.getString("useDate"))
+        assertEquals("03:59", wire.getString("useTime"))
+        assertEquals("America/Los_Angeles", wire.getString("useTimeZone"))
+        val legacy = JSONObject().toExpenseDetails(draft.date)
+        assertEquals(KOREA_ZONE, legacy.paymentTimeZone)
+        assertEquals(KOREA_ZONE, legacy.useTimeZone)
+        assertFalse(JSONObject(api.prepareSave(draft.copy(expenseDetails = legacy))).requiresExpenseTimeZones())
+        val period = details.copy(useKind = "period", useTime = null, useEnd = "2026-12-06")
+        val periodWire = JSONObject(api.prepareSave(draft.copy(expenseDetails = period))).getJSONObject("expenseDetails")
+        assertFalse(periodWire.has("useTimeZone"))
+        assertTrue(periodWire.isNull("useTime"))
+    }
+
+    @Test
+    fun rejectsNonexistentAndRepeatedTimesBeforeEnqueue() {
+        val ny = "America/New_York"
+        val same = ExpenseDetailsDraft(useDate = "2026-03-08", paymentTimeZone = ny)
+        val missing = draft.copy(date = "2026-03-08", time = "02:30", expenseDetails = same)
+        assertThrows(QueueProblem::class.java) { api.prepareSave(missing) }
+        val repeated = draft.copy(expenseDetails = same.copy(
+            useDate = "2026-11-01", useDateFollowsPayment = false, useTime = "01:30", useTimeFollowsPayment = false,
+            paymentTimeZone = KOREA_ZONE, useTimeZone = ny,
+        ))
+        assertThrows(QueueProblem::class.java) { api.prepareSave(repeated) }
+        assertTrue(JSONObject(api.prepareSave(repeated, normalizeTimes = false)).requiresExpenseTimeZones())
     }
 
     @Test

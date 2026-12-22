@@ -5,6 +5,7 @@ import { cardActivity, cardStatements, statementPaymentSummary } from "./card-ac
 import { currencies, currencyInfo, currencySchema, gameCurrencyInputSchema } from "./currency";
 import { dailyOrderReferences, dailyRecords } from "./daily-records";
 import { bookDate, parseDateQuery, todayInBook, todayInSeoul } from "./date";
+import { formatLocalEvent, separateExpenseEvents, toLocalDraft, toSeoulExpense } from "./expense-time";
 import {
   categories, changeExpenseDate, changeExpenseTime, consumptionMinor, dailyExpensePresentation,
   dailyExpenses, daySummary, dominantCategory, expenseInputSchema, followsPaymentDate, followsPaymentTime, formatMinor, formatMoney,
@@ -55,6 +56,8 @@ const mobileReceiptSchema = z.object({
   adjustments: expenseFields.adjustments,
 });
 const mobileExpenseDetailsSchema = z.object({
+  paymentTimeZone: z.string().min(1).max(80).optional(),
+  useTimeZone: z.string().min(1).max(80).optional(),
   useKind: expenseFields.useKind.optional(),
   useDate: expenseFields.useDate.optional(),
   useDateFollowsPayment: expenseFields.useDateFollowsPayment,
@@ -223,6 +226,13 @@ function operationRow(book: Book, operation: Operation): MobileRow {
 
 function expenseRow(book: Book, expense: Expense, date = expense.paymentDate): MobileRow {
   const display = dailyExpensePresentation(expense, date);
+  const event = display.kind === "payment-only" || display.kind === "recurring" ? "payment" : "use";
+  const local = formatLocalEvent(expense, event);
+  const showBoth = display.kind === "normal" && (expense.paymentLocal || expense.useLocal) && separateExpenseEvents(expense);
+  const stamp = showBoth
+    ? "이용 " + (local ?? ["한국", display.date, display.time].filter(Boolean).join(" ")) +
+      " · 결제 " + (formatLocalEvent(expense, "payment") ?? ["한국", expense.paymentDate, expense.time].filter(Boolean).join(" "))
+    : local ?? [display.date, display.time].filter(Boolean).join(" ");
   const context = { normal: "", recurring: "기간형 결제", "usage-only": "이용", "payment-only": "결제" }[display.kind];
   const cancelledInFull = cancelled(expense.id, book.operations);
   const adjusted = cancellationAmount(expense, book.operations) > 0 || insuranceRecovered(expense.id, book.operations) > 0;
@@ -234,7 +244,7 @@ function expenseRow(book: Book, expense: Expense, date = expense.paymentDate): M
   return {
     id: derived ? expense.id.slice(10) : expense.id,
     kind: derived ? "operation" : "expense", tone: "expense", title: expense.title,
-    subtitle: [[context, display.date, display.time].filter(Boolean).join(" "), expense.paymentMethod,
+    subtitle: [[context, stamp].filter(Boolean).join(" "), expense.paymentMethod,
       categories[expense.category].label, cancelledInFull ? "전액 취소" : ""].filter(Boolean).join(" · "),
     amount, date: display.date, category: dominantCategory(expense),
   };
@@ -263,7 +273,8 @@ export function mobileDay(book: Book, date: string, now = new Date(), offline = 
   const assetDate = todayInSeoul(now);
   const postings = operationPostings(book.operations, book.assets);
   return {
-    date, today: todayInBook(now), assetDate, total: { text: formatMinor(total, "KRW"), pending }, rows, flows,
+    date, today: todayInBook(now), assetDate, expenseTimeZones: true,
+    total: { text: formatMinor(total, "KRW"), pending }, rows, flows,
     assets: book.assets.filter(asset => !asset.hidden).map(asset => summarizeAsset(book, asset, assetPosition(asset, book.expenses, assetDate, postings).balance)),
     choices: choices(book),
     categories: Object.entries(categories).map(([id, category]) => ({ id, name: category.label })),
@@ -322,7 +333,7 @@ export function mobileMonth(book: Book, month: string) {
     if (amount === null) pending++;
     else confirmed += amount;
     return [{
-      ...expenseRow(book, original.get(item.id) ?? item, item.useDate),
+      ...expenseRow(book, original.get(item.id) ?? item, bookDate(item.useDate, item.useTime)),
       amount: amount === null ? "원화 미확정" : formatMinor(amount, "KRW"),
     }];
   });
@@ -414,7 +425,7 @@ export function mobileSearch(book: Book, query: string, start: string, end: stri
     const kind = row.id.startsWith("expense:") ? "expense" : "operation";
     return {
       id: row.id.slice(row.id.indexOf(":") + 1), kind, tone: kind === "expense" ? "expense" : "neutral",
-      title: row.title, subtitle: [row.date, row.label, row.context].filter(Boolean).join(" · "),
+      title: row.title, subtitle: [row.localPayment ?? row.date, row.label, row.context].filter(Boolean).join(" · "),
       amount: row.amount ? formatMoney(row.amount, row.currency, book.gameCurrencies) : "", date: row.date,
     } as const;
   });
@@ -442,17 +453,19 @@ function simpleTransfer(op: Operation) {
 
 function expenseDraft(book: Book, expense: ExpenseInput & { id: string; revision?: number; loanPayment?: Expense["loanPayment"] }) {
   if (expense.loanPayment) return null;
+  const local = toLocalDraft(expense);
   return {
     id: expense.id, kind: "expense", revision: expense.revision, title: expense.title,
     amount: expense.paidAmount, category: expense.category, paymentId: expensePaymentId(expense, book),
-    paymentName: expense.paymentMethod, currency: expense.currency, date: expense.paymentDate, time: expense.time, memo: expense.memo,
+    paymentName: expense.paymentMethod, currency: expense.currency, date: local.paymentDate, time: local.time, memo: expense.memo,
     receipt: {
       currency: expense.receiptCurrency, total: expense.receiptTotal,
       items: expense.items, adjustments: expense.adjustments,
     },
     expenseDetails: {
-      useKind: expense.useKind, useDate: expense.useDate, useDateFollowsPayment: followsPaymentDate(expense),
-      useTime: expense.useTime, useTimeFollowsPayment: expense.useKind === "once" && followsPaymentTime(expense), useEnd: expense.useEnd,
+      paymentTimeZone: local.paymentTimeZone, useTimeZone: expense.useKind === "once" ? local.useTimeZone : undefined,
+      useKind: expense.useKind, useDate: local.useDate, useDateFollowsPayment: followsPaymentDate(expense),
+      useTime: local.useTime, useTimeFollowsPayment: expense.useKind === "once" && followsPaymentTime(expense), useEnd: expense.useEnd,
       allocation: expense.allocation, monthlyRecurring: expense.monthlyRecurring ?? false,
       recurringSeriesId: expense.recurringSeriesId, recurringSourceId: expense.recurringSourceId,
       shared: expense.shared, ownAmount: expense.ownAmount, krwAmount: expense.krwAmount,
@@ -513,8 +526,8 @@ export function mobileRecord(book: Book, id: string, kind: RecordKind) {
         ...expenseRow(book, expense), revision: expense.revision, amount,
         details: [
           { label: "결제수단", value: expense.paymentMethod },
-          { label: "결제일", value: [expense.paymentDate, expense.time].filter(Boolean).join(" ") },
-          { label: expense.useKind === "period" ? "이용기간" : "이용일", value: [expense.useDate, expense.useEnd || expense.useTime].filter(Boolean).join(expense.useEnd ? " – " : " ") },
+          { label: "결제일", value: formatLocalEvent(expense, "payment") ?? [expense.paymentDate, expense.time].filter(Boolean).join(" ") },
+          { label: expense.useKind === "period" ? "이용기간" : "이용일", value: formatLocalEvent(expense, "use") ?? [expense.useDate, expense.useEnd || expense.useTime].filter(Boolean).join(expense.useEnd ? " – " : " ") },
           { label: "분류", value: categories[expense.category].label },
           { label: "본인 부담", value: expense.shared ? formatMinor(ownMinor(expense), expense.currency, book.gameCurrencies) : "" },
           ...expense.items.flatMap(item => [
@@ -623,7 +636,7 @@ export function mobileSection(book: Book, section: string, month = todayInBook()
   const operations = book.operations.filter(op => operationKinds.includes(op.kind)).map(op => operationRow(book, op));
   const approvals = section === "cards" ? book.expenses.filter(expense => expense.paymentKind === "card" || expense.paymentKind === "debit").map(expense => ({
     ...expenseRow(book, expense, bookDate(expense.paymentDate, expense.time)),
-    subtitle: [expense.paymentMethod, expense.paymentDate, expense.time].filter(Boolean).join(" · "),
+    subtitle: [expense.paymentMethod, formatLocalEvent(expense, "payment") ?? [expense.paymentDate, expense.time].filter(Boolean).join(" · ")].join(" · "),
     amount: formatMoney(expense.paidAmount, expense.currency, book.gameCurrencies), date: expense.paymentDate,
   })) : [];
   return {
@@ -651,7 +664,10 @@ function mobileExpenseInput(book: Book, draft: SimpleMobileDraft, prior?: Expens
   const payment = choices(book).find(item => item.id === draft.paymentId);
   if (!Object.hasOwn(categories, draft.category) || (draft.category === "mixed" && !draft.receipt && prior?.category !== "mixed"))
     throw new RepositoryError("분류를 확인해 주세요. 혼합 지출은 상품 명세와 함께 기록해 주세요.", 400);
-  let base = prior ? changeExpenseDate(prior, "paymentDate", draft.date) : newExpense(draft.date);
+  if ((prior?.paymentLocal && !draft.expenseDetails?.paymentTimeZone) || (prior?.useLocal &&
+      draft.expenseDetails?.useKind !== "period" && !draft.expenseDetails?.useTimeZone && !draft.expenseDetails?.useTimeFollowsPayment))
+    throw new RepositoryError("해외 시각이 있는 거래예요. 시간대를 지원하는 앱에서 다시 열어 주세요.", 409);
+  let base = prior ? changeExpenseDate(toLocalDraft(prior), "paymentDate", draft.date) : newExpense(draft.date);
   if (!prior && previousPayment && existingPayment) {
     const { currency, receiptCurrency, paymentKind, paymentMethod, assetId, debitCardId } = previousPayment;
     base = { ...base, currency, receiptCurrency, paymentKind, paymentMethod, assetId, debitCardId };
@@ -690,10 +706,11 @@ function mobileExpenseInput(book: Book, draft: SimpleMobileDraft, prior?: Expens
       items: draft.receipt.items, adjustments: draft.receipt.adjustments,
     } : {}),
   };
-  if (value.useDateFollowsPayment === true) value.useDate = value.paymentDate;
-  if (value.useTimeFollowsPayment === true) value.useTime = value.time;
   if (value.useKind === "period") { value.useTime = null; value.useTimeFollowsPayment = false; }
-  const parsed = expenseInputSchema.safeParse(value);
+  let normalized: ExpenseInput;
+  try { normalized = toSeoulExpense(value); }
+  catch (error) { throw new RepositoryError(error instanceof Error ? error.message : "시간대를 확인해 주세요.", 400); }
+  const parsed = expenseInputSchema.safeParse(normalized);
   if (!parsed.success) throw new RepositoryError(parsed.error.issues[0].message, 400);
   return parsed.data;
 }
@@ -855,7 +872,7 @@ export async function saveMobileDraft(book: Book, repository: MobileRepository, 
     return saveMobileManagement(book, repository, draft);
   const revision = draft.revision ?? null;
   const timing = draft.kind === "operation" ? draft.operation : draft;
-  const date = bookDate(timing.date, timing.time);
+  let date = bookDate(timing.date, timing.time);
   const kind = draft.kind === "expense" ? "expense" : "operation";
   const expense = revision !== null && kind === "expense" ? book.expenses.find(item => item.id === draft.id) : undefined;
   const operation = revision !== null && kind === "operation" ? book.operations.find(item => item.id === draft.id) : undefined;
@@ -870,7 +887,9 @@ export async function saveMobileDraft(book: Book, repository: MobileRepository, 
   const writer = replay ? existingRetryRepository(book) : repository;
   try {
     if (draft.kind === "expense") {
-      await writer.save(mobileExpenseInput(book, draft, expense), draft.id, replay ? null : revision);
+      const value = mobileExpenseInput(book, draft, expense);
+      date = bookDate(value.paymentDate, value.time);
+      await writer.save(value, draft.id, replay ? null : revision);
     } else {
       const value = draft.kind === "operation" ? draft.operation : mobileOperationInput(book, draft, operation);
       if (!replay && revision === null && value.kind === "cancel" && value.cancelRoute === "exclude" &&

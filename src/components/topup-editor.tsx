@@ -9,12 +9,14 @@ import { toMinor, type ExpenseInput } from "@/lib/expense";
 import type { Card } from "@/lib/card";
 export function TopupEditor({
   value,
+  paymentDateInSeoul,
   change,
   assets,
   cards,
   fixedRate,
 }: {
   value: ExpenseInput;
+  paymentDateInSeoul?: string;
   change: (value: ExpenseInput) => void;
   assets: Asset[];
   cards: Card[];
@@ -51,7 +53,7 @@ export function TopupEditor({
                     amount: "0",
                     received: "0",
                     sameTime: true,
-                    date: value.paymentDate,
+                    date: paymentDateInSeoul ?? value.paymentDate,
                     time: null,
                     rate: fixedRate ?? "",
                   }
@@ -108,7 +110,7 @@ export function TopupEditor({
           </label>
           {!t.sameTime ? (
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="충전일">
+              <Field label="충전일 (한국 기준)">
                 <input
                   className="form-control"
                   type="date"
@@ -116,7 +118,7 @@ export function TopupEditor({
                   onChange={(e) => patch({ date: e.target.value })}
                 />
               </Field>
-              <Field label="충전 시각 (선택)">
+              <Field label="충전 시각 (한국 기준 · 선택)">
                 <TimeInput value={t.time} onChange={time => patch({ time })} />
               </Field>
             </div>

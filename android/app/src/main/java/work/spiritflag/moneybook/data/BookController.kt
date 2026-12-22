@@ -667,14 +667,16 @@ internal class BookController(
             if (!networkAvailable() || account.owner != active) return@withLock SyncResult.RETRY
             var refresh = false
             var confirmed = 0
+            val pass = SyncPass()
             model.update { it.copy(syncing = true) }
             try {
                 while (canConnect(active)) {
-                    val next = onDisk {
-                        offlineStore.queued(source.base, active).firstOrNull { it.state == ChangeState.QUEUED }
-                            ?.copy(attempted = true)?.also { offlineStore.replace(source.base, active, it) }
+                    val queued = onDisk {
+                        pass.next(offlineStore.queued(source.base, active))
                     } ?: break
                     if (!canConnect(active)) return@withLock SyncResult.RETRY
+                    val next = queued.copy(attempted = true, error = null)
+                    onDisk { offlineStore.replace(source.base, active, next) }
                     publishQueue(active)
                     try {
                         val saved = source.saveFrozen(active, next.payload, next.method, fallbackDate = next.date)
@@ -689,6 +691,10 @@ internal class BookController(
                             error.needsLogin() -> {
                                 if (isSelected(active)) model.update { it.copy(needsLogin = true) }
                                 return@withLock SyncResult.DONE
+                            }
+                            error is ExpenseTimeZonesUnavailable -> {
+                                // The preflight did not post this record. Keep its prior retry/discard status.
+                                onDisk { offlineStore.replace(source.base, active, pass.defer(queued, error)) }
                             }
                             error is ApiProblem && isRejected(error.status) -> {
                                 val state = if (error.status == 409) ChangeState.CONFLICT else ChangeState.REJECTED

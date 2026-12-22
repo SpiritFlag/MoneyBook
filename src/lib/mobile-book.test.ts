@@ -26,6 +26,61 @@ function setup(extraAssets: (typeof bank)[] = []) {
   return { save, repository, book: () => book };
 }
 
+test("현지 지출의 모바일 동기화·캐시·재전송에서 원본과 한국 원장 날짜를 보존한다", async () => {
+  const data = setup();
+  const draft = {
+    id: randomUUID(), title: "셈포르나", amount: "4500", category: "food",
+    date: "2026-12-04", time: "23:45", paymentId: "asset:bank",
+    expenseDetails: { paymentTimeZone: "Asia/Kuching", useTimeFollowsPayment: true },
+  };
+  assert.equal((await data.save(draft)).date, "2026-12-04");
+  await data.save(draft);
+  const book = data.book();
+  assert.equal(book.expenses.length, 1);
+  assert.equal(book.expenses[0].time, "00:45");
+  assert.equal(book.expenses[0].paymentDate, "2026-12-05");
+  const day = mobileDay(book, draft.date, undefined, true);
+  assert.equal(day.expenseTimeZones, true);
+  assert.match(day.rows[0].subtitle, /사바.*23:45.*한국 2026-12-05 00:45/);
+  assert.equal(day.total.text, "4,500원");
+  assert.equal(mobileAsset(book, bank.id, draft.date).asset.minor, 30000);
+  assert.equal(mobileAsset(book, bank.id, "2026-12-05").asset.minor, 25500);
+  assert.match(mobileMonth(book, "2026-12").rows[0].subtitle, /23:45.*00:45/);
+  const record = day.offlineRecords![0].record;
+  assert.ok(record.draft && "expenseDetails" in record.draft);
+  assert.equal(record.draft.date, draft.date);
+  assert.equal(record.draft.time, draft.time);
+  assert.equal(record.draft.expenseDetails.useTimeZone, "Asia/Kuching");
+  assert.equal(record.draft.expenseDetails.useTime, "23:45");
+  await assert.rejects(data.save({ ...draft, revision: 1, expenseDetails: undefined }), { status: 409 });
+  const edited = { ...record.draft, time: "04:00" };
+  assert.equal((await data.save(edited)).date, "2026-12-04");
+  await data.save(edited);
+  assert.equal(data.book().expenses[0].revision, 2);
+  assert.equal(data.book().expenses[0].useTime, "05:00");
+  assert.equal(data.book().expenses[0].useLocal?.time, "04:00");
+});
+
+test("모바일에서 타임존을 따로 둔 이용일과 서머타임 공백을 구분한다", async () => {
+  const data = setup();
+  const draft = {
+    id: randomUUID(), title: "예약", amount: "1000", category: "hobby",
+    date: "2026-12-04", time: "04:15", paymentId: "asset:bank",
+    expenseDetails: {
+      paymentTimeZone: "Asia/Seoul", useTimeZone: "Asia/Kuching", useDate: "2026-12-10",
+      useDateFollowsPayment: false, useTime: "04:15", useTimeFollowsPayment: false,
+    },
+  };
+  assert.equal((await data.save(draft)).date, "2026-12-03");
+  assert.equal(data.book().expenses[0].useTime, "05:15");
+  assert.equal(mobileDay(data.book(), "2026-12-10").total.text, "1,000원");
+  await assert.rejects(data.save({
+    ...draft, id: randomUUID(), date: "2026-03-08", time: "02:30",
+    expenseDetails: { paymentTimeZone: "America/New_York" },
+  }), { status: 400 });
+  assert.equal(data.book().expenses.length, 1);
+});
+
 test("mobile expense keeps the calendar date for assets, uses the 05:00 book date, and retries a creation once", async () => {
   const data = setup();
   const draft = {

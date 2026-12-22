@@ -40,7 +40,12 @@ internal fun JSONObject.toReceipt() = ReceiptDraft(
 
 internal fun ExpenseDetailsDraft.toJson() = JSONObject()
     .put("useKind", useKind).put("useDate", useDate).put("useDateFollowsPayment", useDateFollowsPayment)
-    .put("useTime", useTime ?: JSONObject.NULL).put("useTimeFollowsPayment", useTimeFollowsPayment)
+    .put("paymentTimeZone", paymentTimeZone)
+    .apply {
+        if (useKind == "once") put("useTimeZone", if (useTimeFollowsPayment) paymentTimeZone else useTimeZone)
+    }
+    .put("useTime", useTime.takeIf { useKind == "once" } ?: JSONObject.NULL)
+    .put("useTimeFollowsPayment", useKind == "once" && useTimeFollowsPayment)
     .put("useEnd", useEnd ?: JSONObject.NULL).put("allocation", allocation).put("shared", shared)
     .put("ownAmount", ownAmount ?: JSONObject.NULL).put("krwAmount", krwAmount ?: JSONObject.NULL)
     .put("installmentMonths", installmentMonths ?: JSONObject.NULL).put("monthlyRecurring", monthlyRecurring)
@@ -63,6 +68,9 @@ internal fun JSONObject.toExpenseDetails(fallbackDate: String): ExpenseDetailsDr
     useKind = optString("useKind", "once"), useDate = optString("useDate", fallbackDate),
     useDateFollowsPayment = optBoolean("useDateFollowsPayment", true),
     useTime = stringOrNull("useTime"), useTimeFollowsPayment = optBoolean("useTimeFollowsPayment", true),
+    paymentTimeZone = stringOrNull("paymentTimeZone") ?: KOREA_ZONE,
+    useTimeZone = if (optBoolean("useTimeFollowsPayment", true) || optString("useKind") == "period")
+        stringOrNull("paymentTimeZone") ?: KOREA_ZONE else stringOrNull("useTimeZone") ?: KOREA_ZONE,
     useEnd = stringOrNull("useEnd"), allocation = optString("allocation", "start"),
     shared = optBoolean("shared"), ownAmount = stringOrNull("ownAmount"), krwAmount = stringOrNull("krwAmount"),
     installmentMonths = stringOrNull("installmentMonths"), monthlyRecurring = optBoolean("monthlyRecurring"),

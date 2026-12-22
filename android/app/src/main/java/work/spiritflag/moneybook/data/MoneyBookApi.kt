@@ -31,6 +31,18 @@ import javax.net.ssl.HttpsURLConnection
 internal class ApiProblem(val status: Int, message: String) : IOException(message)
 internal data class SavedRecord(val id: String, val kind: String, val date: String)
 
+internal class ExpenseTimeZonesUnavailable : Exception(
+    "서버가 해외 시각을 지원할 때까지 기기에 보관해요. 서버가 업데이트되면 다시 보낼 수 있어요.",
+)
+
+internal fun JSONObject.requiresExpenseTimeZones(): Boolean {
+    val details = optJSONObject("expenseDetails") ?: optJSONObject("operation")?.optJSONObject("template")
+        ?: return false
+    return listOf("paymentTimeZone", "useTimeZone").any { key ->
+        details.stringOrNull(key)?.let { it != KOREA_ZONE } == true
+    }
+}
+
 internal class MoneyBookApi(
     val base: String,
     private val account: BookAccount,
@@ -320,11 +332,18 @@ internal class MoneyBookApi(
                 }
             }
         }
-        if (normalizeTimes) body.normalizeDraftTimes()
+        if (normalizeTimes) {
+            body.normalizeDraftTimes()
+            draft.expenseTimeProblem()?.let { throw QueueProblem(it) }
+        }
         return body.toString()
     }
 
     suspend fun saveFrozen(owner: String, payload: String, method: String = "POST", fallbackDate: String = ""): SavedRecord {
+        // Older servers silently strip unknown fields. Check live capabilities, never a cached projection.
+        if (method == "POST" && JSONObject(payload).requiresExpenseTimeZones() &&
+            request(owner, target()).opt("expenseTimeZones") != true
+        ) throw ExpenseTimeZonesUnavailable()
         val json = request(owner, target(), payload, method)
         return SavedRecord(json.getString("id"), json.getString("kind"), json.optString("date", fallbackDate))
     }
