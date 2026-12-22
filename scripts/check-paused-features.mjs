@@ -32,7 +32,9 @@ try {
   assert.equal(mcp.headers.get("cache-control"), "private, no-store");
   const discovery = await fetch(`${origin}/.well-known/oauth-protected-resource/mcp`);
   assert.equal(discovery.status, 200);
-  assert.equal((await discovery.json()).resource, "https://moneybook.example/mcp");
+  const metadata = await discovery.json();
+  assert.equal(metadata.resource, "https://moneybook.example/mcp");
+  assert.equal(metadata.resource_name, "MoneyBook");
   console.log(`PASS: ${count} retired Buddy page/API checks, MCP 401/OAuth challenge and discovery 200; no account data accessed.`);
 } catch (error) {
   console.error(error);

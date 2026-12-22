@@ -46,7 +46,7 @@ export function ExpenseView({ id, edit = false }: { id: string; edit?: boolean }
     <article className="book-sheet expense-detail overflow-hidden rounded-[2rem] bg-card">
       <header className="expense-hero">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-3"><span className="expense-category">{category.label}</span>{item.useKind === "period" ? <span className="text-xs text-muted-foreground">기간형 이용</span> : null}</div>
+          <div className="flex flex-wrap items-center gap-3"><span className="expense-category">{category.label}</span>{item.useKind === "period" ? <span className="text-xs text-muted-foreground">기간형 이용</span> : null}{item.createdVia === "mcp" && <span className="text-xs text-muted-foreground">MCP 작성</span>}</div>
           <h1 className="expense-title">{item.title}</h1>
           <p className="mt-4 text-sm leading-6 text-muted-foreground">
             {item.paymentLocal || item.useLocal ? "결제 " : ""}

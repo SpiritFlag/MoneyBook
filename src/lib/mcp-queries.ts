@@ -41,7 +41,7 @@ export const mcpGuide = {
   bookDayStartsAt: "05:00",
   rules: [
     "The loan category denotes principal, excluded from income/consumption but kept in full cash flow. Linked loan payments derive repayment history from one expense; never post loan history again.",
-    "Every tool is read-only. There are no Buddy evaluation tools or writes. Start with explore_activity and follow objective changes to records and relationships; interpretation belongs to the caller.",
+    "Check allowedWrites on get_book_overview. Drafts never affect balances or spending. No Buddy evaluation tools exist. Start with explore_activity and follow objective changes to records and relationships; interpretation belongs to the caller.",
     "Only the authenticated Clerk user's current MoneyBook is visible. Legacy archived data is a separate book.",
     "Persisted amounts are decimal strings in their original currency. Derived amounts are integer minor units. KRW/JPY have 0 decimal places, USD/HKD/EUR/MYR have 2. Never add different currencies together.",
     "null means unknown, not zero. Unknown times are never inferred. Foreign currency consumption without a fixed KRW valuation is excluded from KRW totals and counted as pending.",

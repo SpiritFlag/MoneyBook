@@ -18,6 +18,6 @@ export function useExpenses() {
 export async function saveExpense(id: string, expense: ExpenseInput, revision?: number): Promise<Expense[]> {
   const response = await fetch(ledgerKey, { method: revision ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, expense, revision }) });
   const body = await response.json();
-  if (!response.ok) throw new Error(body.message ?? "저장하지 못했어요.");
+  if (!response.ok) throw Object.assign(new Error(body.message ?? "저장하지 못했어요."), { status: response.status });
   return body;
 }

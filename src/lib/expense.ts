@@ -155,8 +155,8 @@ const loanPaymentSchema = z.object({
   principal: z.number().int().min(0).max(999_999_999_999),
   interest: z.number().int().min(0).max(999_999_999_999), fee: z.number().int().min(0).max(999_999_999_999),
 });
-export type Expense = ExpenseInput & { id: string; revision: number; createdAt: string; updatedAt: string; loanPayment?: z.infer<typeof loanPaymentSchema> };
-export const expenseSchema = expenseInputSchema.safeExtend({ id: z.string().min(1).max(80), revision: z.number().int().positive(), createdAt: z.string(), updatedAt: z.string(), loanPayment: loanPaymentSchema.optional() });
+export type Expense = ExpenseInput & { createdVia?: "mcp"; id: string; revision: number; createdAt: string; updatedAt: string; loanPayment?: z.infer<typeof loanPaymentSchema> };
+export const expenseSchema = expenseInputSchema.safeExtend({ createdVia: z.literal("mcp").optional(), id: z.string().min(1).max(80), revision: z.number().int().positive(), createdAt: z.string(), updatedAt: z.string(), loanPayment: loanPaymentSchema.optional() });
 export function newExpense(date: string): ExpenseInput {
   return { title: "", category: "food", currency: "KRW", paidAmount: "", paymentMethod: "", assetId: null, topup: null, paymentKind: "card", paymentDate: date, time: null, useKind: "once", useDate: date, useDateFollowsPayment: true, useTime: null, sortOrder: 0, orderReference: null, orderSide: "after", valuationRate: null, valuationSource: null, useEnd: null, allocation: "start", shared: false, ownAmount: null, krwAmount: null, receiptCurrency: "KRW", receiptTotal: null, items: [], adjustments: [], memo: "" };
 }

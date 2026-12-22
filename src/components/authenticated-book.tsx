@@ -2,8 +2,8 @@
 
 import { SignIn, UserButton, useAuth } from "@clerk/nextjs";
 import { SWRConfig } from "swr";
+import { BookAccountContext } from "@/lib/book-account";
 
-// 계정이 바뀌면 조회 캐시와 입력 화면을 함께 새로 만듭니다.
 const accountCache = { provider: () => new Map() };
 
 export function AuthenticatedBook({ children }: { children: React.ReactNode }) {
@@ -15,10 +15,10 @@ export function AuthenticatedBook({ children }: { children: React.ReactNode }) {
       <SignIn routing="hash" fallbackRedirectUrl="/" />
     </section>
   );
-  return <SWRConfig key={userId} value={accountCache}>
+  return <BookAccountContext.Provider value={userId}><SWRConfig key={userId} value={accountCache}>
     <div className="book-account-bar">
       <span>나의 머니북</span><UserButton />
     </div>
     {children}
-  </SWRConfig>;
+  </SWRConfig></BookAccountContext.Provider>;
 }

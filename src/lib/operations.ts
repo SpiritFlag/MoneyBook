@@ -143,6 +143,7 @@ export function combineInsuranceAllocations(allocations: OperationInput["allocat
   });
 }
 export const operationSchema = operationInputSchema.safeExtend({
+  createdVia: z.literal("mcp").optional(),
   id: text,
   revision: z.number().int().positive(),
   createdAt: z.string(),
