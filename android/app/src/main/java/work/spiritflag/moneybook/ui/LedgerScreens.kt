@@ -347,8 +347,30 @@ internal fun CollectionPage(state: AppState, actions: AppActions) {
                             }
                         }
                     }
+                    val hasDrafts = data.actions.any { it.draft.draftRevision != null }
+                    if (hasDrafts) item {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("버디가 작성한 지출 초안 · ${data.actions.size}건", style = MaterialTheme.typography.titleMedium)
+                            Text("열어서 확인하고 지출로 확정하면 장부에 반영돼요.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                     itemsIndexed(data.actions, key = { index, action -> "collection-action/${action.draft.kind}/${action.draft.id}/$index" }) { _, action ->
-                        NativeActionTile(action.label, action.subtitle) { actions.editRecord(action.draft) }
+                        val draft = action.draft
+                        val hint = if (draft.draftRevision == null) action.subtitle else {
+                            val code = draft.currency ?: state.day?.choices?.firstOrNull { it.id == draft.paymentId }?.currency
+                            val currency = expenseCurrencies(state.day).firstOrNull { it.id == code }
+                            val amount = draft.amount.ifBlank { "금액 미확인" }
+                            val unit = currency?.unit?.takeIf { draft.amount.isNotBlank() }.orEmpty()
+                            val pending = state.pendingChanges.any { it.recordId == draft.id }
+                            listOf(draft.date.ifBlank { "날짜 미확인" }, "$amount $unit".trim(),
+                                if (pending) "미전송 내역 확인" else action.subtitle)
+                                .filter { it.isNotBlank() }.joinToString(" · ")
+                        }
+                        NativeActionTile(action.label, hint) { actions.editRecord(draft) }
+                    }
+                    if (hasDrafts && data.rows.isNotEmpty()) item {
+                        Text("다른 정리할 일", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 10.dp))
                     }
                     if (data.rows.isEmpty() && data.actions.isEmpty()) item { StatusCard("이 기간에 내역이 없어요") }
                     itemsIndexed(data.rows, key = { index, row -> "collection/${row.kind}/${row.id}/$index" }) { _, row ->
@@ -433,7 +455,7 @@ internal fun NativeActionTile(title: String, subtitle: String, enabled: Boolean 
 internal fun OtherRecords(open: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf("cards" to "카드", "settlements" to "정산", "transport" to "교통", "templates" to "템플릿", "loans" to "대출").forEach { (id, label) ->
+        listOf("review" to "정리할 일", "cards" to "카드", "settlements" to "정산", "transport" to "교통", "templates" to "템플릿", "loans" to "대출").forEach { (id, label) ->
             Surface(
                 shape = FieldShape, border = BorderStroke(1.dp, colors.outlineVariant),
                 color = colors.surfaceContainerLow, onClick = { open(id) },

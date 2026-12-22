@@ -3,7 +3,8 @@ import { parseEnv } from "node:util";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { neon } from "@neondatabase/serverless";
-import { createNeonBookReader, createNeonBookSnapshotReader, createNeonRepository } from "../src/lib/neon-repository";
+import { writeRecord } from "../src/lib/mcp-writes";
+import { createNeonStorage, createNeonBookReader, createNeonBookSnapshotReader, createNeonRepository } from "../src/lib/neon-repository";
 import { newAsset } from "../src/lib/asset";
 import { newExpense } from "../src/lib/expense";
 import { newOperation, newRow, statementRows } from "../src/lib/operations";
@@ -89,6 +90,30 @@ try {
   await a.saveOperation({ ...newOperation("transfer", date), rows: [{ ...newRow(date, "card-topup"), cardId, toId: gameAssetId, amount: "9000", received: "4000" }] }, topupId, null);
   const book = { expenses: await b.list(), assets: await b.listAssets(), operations: await b.listOperations(), cards: await b.listCards() };
   assert.equal(statementRows({ ...newOperation("statement", date), card: "Renamed integration card" }, book).find(row => row.id === `transfer:${topupId}/card-topup`)?.amount, 9000);
+  const storage = createNeonStorage(owner, connection);
+  const snapshotOfOwner = createNeonBookSnapshotReader(owner, connection);
+  const draft = { requestId: randomUUID(), expectedRevision: (await snapshotOfOwner()).revision, paymentDate: date,
+    paymentId: "asset:" + walletId, title: "MCP integration", amount: "700", category: "food",
+    topup: { sameTime: true, amount: "2000", received: "2000", fromId: bankId } };
+  await assert.rejects(writeRecord(storage, "save_expense_draft", draft), { status: 403 });
+  await storage.transact(async (current, persist) => { current.mcpWriteEnabled = true; await persist(current); });
+  draft.expectedRevision = (await snapshotOfOwner()).revision;
+  const [first, retry] = await Promise.all([writeRecord(storage, "save_expense_draft", draft), writeRecord(storage, "save_expense_draft", draft)]);
+  assert.equal(first.id, retry.id);
+  assert.notEqual(first.replayed, retry.replayed);
+  const pending = await snapshotOfOwner();
+  assert.equal(pending.book.expenseDrafts?.length, 1);
+  assert.equal(pending.book.expenses.length, before.length);
+  assert.equal((await createNeonBookSnapshotReader(other, connection)()).book.expenseDrafts, undefined);
+  const finalize = { draftId: first.id, draftRevision: 1, expectedRevision: pending.revision };
+  const competing = await Promise.allSettled([randomUUID(), randomUUID()].map(requestId => writeRecord(storage, "finalize_expense_draft", { ...finalize, requestId })));
+  assert.equal(competing.filter(r => r.status === "fulfilled").length, 1);
+  const committed = await snapshotOfOwner();
+  assert.equal(committed.book.expenseDrafts?.length, 0);
+  assert.equal(committed.book.expenses.filter(e => e.id === first.id && e.createdVia === "mcp").length, 1);
+  assert.equal(committed.book.operations.filter(o => o.parentId === first.id && o.createdVia === "mcp").length, 1);
+  assert.equal(Number(committed.revision), Number(pending.revision) + 1);
+  console.log("PASS: opt-in, concurrent MCP retries, competing draft finalizations, atomic expense and top-up.");
   console.log("PASS: custom game currency isolation, shared fixed rate and card-funded top-up persistence.");
   console.log("PASS: card registration and isolation, Neon persistence, concurrent first writes, atomic top-up, idempotency, owner isolation, revision conflict, validation rollback, operation persistence.");
 } catch (error) {

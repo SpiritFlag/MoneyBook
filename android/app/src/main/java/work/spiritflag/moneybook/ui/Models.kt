@@ -185,6 +185,8 @@ data class ExpenseDraft(
     val paymentLocked: Boolean = false,
     val installmentLocked: Boolean = false,
     val operationJson: String? = null,
+    // A server draft has its own revision. It never grants an edit of a posted expense.
+    val draftRevision: Int? = null,
 )
 
 data class PendingChangeSummary(
@@ -197,6 +199,7 @@ data class PendingChangeSummary(
     val canReview: Boolean = true,
     val canDiscard: Boolean = true,
     val recordId: String = id,
+    val localDraft: ExpenseDraft? = null,
 )
 
 data class AppState(
@@ -242,6 +245,8 @@ data class AppState(
     val pendingChanges: List<PendingChangeSummary> = emptyList(),
     val pendingOpen: Boolean = false,
     val conflictRecord: RecordDetail? = null,
+    val conflictDraft: ExpenseDraft? = null,
+    val duplicateWarning: String? = null,
 )
 
 data class AppActions(
@@ -270,4 +275,5 @@ data class AppActions(
     val retryPending: () -> Unit = {},
     val reviewPending: (String) -> Unit = {},
     val discardPending: (String) -> Unit = {},
+    val confirmDuplicate: () -> Unit = {},
 )

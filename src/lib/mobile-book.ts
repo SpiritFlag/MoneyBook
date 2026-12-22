@@ -78,7 +78,7 @@ const mobileExpenseDetailsSchema = z.object({
   orderReference: expenseFields.orderReference.unwrap().optional(),
   orderSide: expenseFields.orderSide.unwrap().optional(),
 });
-const simpleMobileDraftSchema = z.object({
+export const simpleMobileDraftSchema = z.object({
   id: recordId,
   kind: z.enum(["expense", "income", "transfer"]).default("expense"),
   revision: z.number().int().positive().optional(),
@@ -155,7 +155,7 @@ type SimpleMobileDraft = z.infer<typeof simpleMobileDraftSchema>;
 type MobileManagementDraft = z.infer<typeof mobileManagementDraftSchema>;
 type PaymentChoice = { id: string; name: string; kind: string; currency: string; assetId: string | null };
 
-function choices(book: Book): PaymentChoice[] {
+export function choices(book: Book): PaymentChoice[] {
   return [
     ...book.cards.flatMap(card => {
       const source = card.kind === "debit" ? book.assets.find(asset => asset.id === card.assetId && asset.kind === "account") : undefined;
@@ -432,7 +432,7 @@ export function mobileSearch(book: Book, query: string, start: string, end: stri
   return { rows };
 }
 
-function expensePaymentId(expense: ExpenseInput, book: Book) {
+export function expensePaymentId(expense: ExpenseInput, book: Book) {
   if (expense.debitCardId) return "card:" + expense.debitCardId;
   if (expense.assetId) return "asset:" + expense.assetId;
   if (expense.paymentKind === "card") {
@@ -451,9 +451,8 @@ function simpleTransfer(op: Operation) {
     row.date === op.date && row.time === op.time;
 }
 
-function expenseDraft(book: Book, expense: ExpenseInput & { id: string; revision?: number; loanPayment?: Expense["loanPayment"] }) {
+function expenseDraft(book: Book, expense: ExpenseInput & { id: string; revision?: number; loanPayment?: Expense["loanPayment"] }, local = toLocalDraft(expense)) {
   if (expense.loanPayment) return null;
-  const local = toLocalDraft(expense);
   return {
     id: expense.id, kind: "expense", revision: expense.revision, title: expense.title,
     amount: expense.paidAmount, category: expense.category, paymentId: expensePaymentId(expense, book),
@@ -525,6 +524,7 @@ export function mobileRecord(book: Book, id: string, kind: RecordKind) {
       record: {
         ...expenseRow(book, expense), revision: expense.revision, amount,
         details: [
+          ...(expense.createdVia ? [{ label: "작성 출처", value: "MCP" }] : []),
           { label: "결제수단", value: expense.paymentMethod },
           { label: "결제일", value: formatLocalEvent(expense, "payment") ?? [expense.paymentDate, expense.time].filter(Boolean).join(" ") },
           { label: expense.useKind === "period" ? "이용기간" : "이용일", value: formatLocalEvent(expense, "use") ?? [expense.useDate, expense.useEnd || expense.useTime].filter(Boolean).join(expense.useEnd ? " – " : " ") },
@@ -561,6 +561,7 @@ export function mobileRecord(book: Book, id: string, kind: RecordKind) {
     record: {
       ...operationRow(book, operation), revision: operation.revision,
       details: [
+        ...(operation.createdVia ? [{ label: "작성 출처", value: "MCP" }] : []),
         { label: "구분", value: operationLabels[operation.kind] },
         { label: "날짜", value: [operation.date, operation.time].filter(Boolean).join(" ") },
         { label: "자산", value: asset?.name ?? "" },
@@ -602,7 +603,13 @@ export function mobileLoanPayments(book: Book, month: string) {
 }
 
 export function mobileSection(book: Book, section: string, month = todayInBook().slice(0, 7)) {
-  if (section === "review") return mobileReview(book);
+  if (section === "review") return {
+    ...mobileReview(book),
+    drafts: (book.expenseDrafts ?? []).map(({ id, revision, expense, issues }) => {
+      const draft = expenseDraft(book, { ...expense, id }, expense)!;
+      return { ...draft, draftRevision: revision, issues, paymentId: draft.paymentId === "keep" ? "" : draft.paymentId };
+    }),
+  };
   if (section === "loans") return { rows: loansWithPayments(book.loans, book.expenses).map(loanRow) };
   if (section === "recurring") {
     const ends = book.recurringEnds ?? [];
@@ -655,7 +662,7 @@ function validateMoney(amount: string, currency: string) {
     throw new RepositoryError(currencyInfo(currency).unit + " 금액의 소수 자릿수 또는 범위를 확인해 주세요.", 400);
 }
 
-function mobileExpenseInput(book: Book, draft: SimpleMobileDraft, prior?: Expense) {
+export function mobileExpenseInput(book: Book, draft: SimpleMobileDraft, prior?: Expense) {
   if (prior?.loanPayment) throw new RepositoryError("원리금 납입은 대출 상세에서 수정해 주세요.", 400);
   const recurringSourceId = prior ? undefined : draft.expenseDetails?.recurringSourceId;
   const previousPayment = prior ?? (recurringSourceId

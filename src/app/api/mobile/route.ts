@@ -1,12 +1,14 @@
+import { z } from "zod";
+import { finalizeFields, finalizeFromEditor, PossibleDuplicate } from "@/lib/draft-service";
 import { clerkClient } from "@clerk/nextjs/server";
 import { parseDateQuery, todayInBook, todayInSeoul } from "@/lib/date";
 import { RepositoryError } from "@/lib/expense-repository";
 import { localFailure, localJson, readLocalBody, requireLocal } from "@/lib/local-api";
 import {
   mobileAsset, mobileCard, mobileDay, mobileDraftSchema, mobileEditorOptions, mobileLoanPayments, mobileMonth, mobileOperationDefaults,
-  mobileRecord, mobileRecordKey, mobileSearch, mobileSection, saveMobileDraft, trashMobileRecord,
+  mobileExpenseInput, simpleMobileDraftSchema, mobileRecord, mobileRecordKey, mobileSearch, mobileSection, saveMobileDraft, trashMobileRecord,
 } from "@/lib/mobile-book";
-import { createNeonBookSnapshotReader, createNeonRepository } from "@/lib/neon-repository";
+import { createNeonBookSnapshotReader, createNeonStorage, createNeonRepository } from "@/lib/neon-repository";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -75,7 +77,23 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const { userId, connection } = await mobileAccount(request);
-    const draft = mobileDraftSchema.safeParse(await readLocalBody(request));
+    const body = await readLocalBody(request);
+    if (body && typeof body === "object" && "kind" in body && body.kind === "finalize-expense-draft") {
+      const parsed = z.strictObject({ ...finalizeFields, kind: z.literal("finalize-expense-draft"),
+        draftRevision: z.number().int().positive(), expense: simpleMobileDraftSchema.extend({ kind: z.literal("expense") }),
+      }).safeParse(body);
+      if (!parsed.success) return localJson({ message: parsed.error.issues[0].message }, 400);
+      const { id, draftRevision, expense, allowDuplicate } = parsed.data;
+      if (expense.id !== id || expense.revision !== undefined) return localJson({ message: "초안 ID를 확인해 주세요." }, 400);
+      const entries = await finalizeFromEditor(createNeonStorage(userId, connection), id, draftRevision,
+        book => {
+          const value = mobileExpenseInput(book, expense);
+          if (expense.currency && value.currency !== expense.currency) throw new RepositoryError("초안 통화와 결제수단을 다시 확인해 주세요.", 400);
+          return value;
+        }, allowDuplicate);
+      return localJson({ id, kind: "expense", date: entries.find(e => e.id === id)!.paymentDate }, 201);
+    }
+    const draft = mobileDraftSchema.safeParse(body);
     if (!draft.success) return localJson({ message: draft.error.issues[0].message }, 400);
     const { book } = await createNeonBookSnapshotReader(userId, connection)();
     const saved = await saveMobileDraft(book, createNeonRepository(userId, connection), draft.data);
@@ -84,6 +102,7 @@ export async function POST(request: Request) {
     const created = newRecord && (!("revision" in draft.data) || draft.data.revision == null);
     return localJson(saved, created ? 201 : 200);
   } catch (error) {
+    if (error instanceof PossibleDuplicate) return localJson({ code: "possible_duplicate", message: error.message }, 409);
     return localFailure(error);
   }
 }

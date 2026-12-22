@@ -55,6 +55,7 @@ internal fun ExpenseDraft.withPaymentTimeZone(zone: String): ExpenseDraft {
 internal fun ExpenseDraft.detailsProblem(currency: CurrencyChoice, card: Boolean): String? {
     expenseTimeProblem()?.let { return it }
     val value = expenseDetails ?: return null
+    if (!value.useDateFollowsPayment && value.useDate.isBlank()) return "이용일을 선택해 주세요."
     if (value.useKind == "period") {
         val start = runCatching { LocalDate.parse(value.useDate) }.getOrNull()
         val end = value.useEnd?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
@@ -76,6 +77,7 @@ internal fun ExpenseDraft.detailsProblem(currency: CurrencyChoice, card: Boolean
         if (!card || (it.toIntOrNull() ?: 0) !in 2..600) return "무이자 할부 개월 수를 2에서 600 사이로 입력해 주세요."
     }
     value.topup?.let {
+        if (!it.sameTime && it.date.isBlank()) return "충전일을 선택해 주세요."
         if (it.fromId.isBlank() && it.cardId == null && it.debitCardId == null) return "충전 출발 자산이나 카드를 선택해 주세요."
         if (it.amount.toBigDecimalOrNull()?.signum() != 1 || it.received.toBigDecimalOrNull()?.signum() != 1) {
             return "충전 출금액과 수령액을 확인해 주세요."
@@ -135,7 +137,8 @@ internal fun ExpenseUsageEditor(draft: ExpenseDraft, day: DayData?, enabled: Boo
             update(details.copy(useDateFollowsPayment = same, useDate = if (same) draft.date else details.useDate))
         }
         val useDate = asDate(details.useDate)
-        ChoiceField(if (period) "이용 시작일" else "이용일", useDate.format(spokenDay), enabled, Glyph.Calendar, calendarAction(useDate) {
+        ChoiceField(if (period) "이용 시작일" else "이용일", if (details.useDate.isBlank()) "날짜 선택" else useDate.format(spokenDay),
+            enabled, Glyph.Calendar, calendarAction(useDate) {
             update(details.copy(useDate = it.toString(), useDateFollowsPayment = false, orderReference = null))
         })
         if (period) {
@@ -327,7 +330,7 @@ internal fun ExpenseTopupEditor(
             }
             if (!topup.sameTime) {
                 val date = asDate(topup.date)
-                ChoiceField("충전일", date.format(spokenDay), enabled, Glyph.Calendar,
+                ChoiceField("충전일", if (topup.date.isBlank()) "날짜 선택" else date.format(spokenDay), enabled, Glyph.Calendar,
                     calendarAction(date) { patch(topup.copy(date = it.toString())) })
                 NativeTimeField("충전 시각 (한국, 선택)", topup.time, enabled) { patch(topup.copy(time = it)) }
             }

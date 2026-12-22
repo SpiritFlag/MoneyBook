@@ -54,7 +54,7 @@ function neonBookSource(userId: string, connectionString: string) {
   return { sql, key, readSnapshot, read };
 }
 
-// MCP receives only this SELECT reader, with no mutation interface.
+// Legacy SELECT reader for read-only consumers.
 export function createNeonBookReader(userId: string, connectionString: string) {
   return neonBookSource(userId, connectionString).read;
 }
@@ -69,11 +69,11 @@ export function createNeonBookSnapshotReader(userId: string, connectionString: s
   };
 }
 
-export function createNeonRepository(userId: string, connectionString: string) {
+export function createNeonStorage(userId: string, connectionString: string) {
   const { sql, key, readSnapshot, read } = neonBookSource(userId, connectionString);
   const storage: BookStorage = {
     read,
-    async transact<T>(operation: (book: Book, persist: PersistBook) => Promise<T>): Promise<T> {
+    async transact<T>(operation: (book: Book, persist: PersistBook, revision?: number) => Promise<T>): Promise<T> {
       // 다른 서버에서 동시에 저장해도 DB의 버전 비교로 충돌을 감지합니다.
       for (let attempt = 0; attempt < 5; attempt++) {
         const snapshot = await readSnapshot();
@@ -85,7 +85,7 @@ export function createNeonRepository(userId: string, connectionString: string) {
               : await sql`UPDATE moneybook.books SET payload = ${payload}::jsonb, revision = revision + 1, updated_at = now() WHERE owner_id = ${userId} AND revision = ${snapshot.revision} RETURNING revision`;
             if (!changed.length) throw new WriteConflict();
             reads.delete(key);
-          });
+          }, snapshot.revision);
         } catch (error) {
           if (!(error instanceof WriteConflict)) throw error;
         }
@@ -93,5 +93,9 @@ export function createNeonRepository(userId: string, connectionString: string) {
       throw new RepositoryError("동시에 다른 수정이 저장됐어요. 입력을 유지했으니 다시 저장해 주세요.", 409);
     },
   };
-  return createBookRepository(storage);
+  return storage;
+}
+
+export function createNeonRepository(userId: string, connectionString: string) {
+  return createBookRepository(createNeonStorage(userId, connectionString));
 }

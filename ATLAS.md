@@ -4,7 +4,7 @@
 
 ## 현재 구현
 
-**지출·자산·이동·카드·정산·교통·템플릿의 입력 → 저장 → 상세 → 수정 → 원장·소비 갱신을 연결한 장부다.** 종합 대시보드와 투자는 보류했다. 계정별 대출 자료를 보존하며 상환일정 기반 원리금 납입은 가계부·계좌와 연결한다. 공통 Clerk 로그인을 사용한다. 버디 평가는 폐기된 기능으로 진입을 차단한다. MCP는 읽기 전용 탐색 구현이며 운영 배포는 사용자 승인 후 main의 Git 연동으로 수행한다.
+**지출·자산·이동·카드·정산·교통·템플릿의 입력 → 저장 → 상세 → 수정 → 원장·소비 갱신을 연결한 장부다.** 종합 대시보드와 투자는 보류했다. 계정별 대출 자료를 보존하며 상환일정 기반 원리금 납입은 가계부·계좌와 연결한다. 공통 Clerk 로그인을 사용한다. 버디 평가는 폐기된 기능으로 진입을 차단한다. MCP는 장부 탐색과 계정별로 허용한 기록 기능을 제공하며 운영 배포는 사용자 승인 후 main의 Git 연동으로 수행한다.
 
 - 공개 저장소는 git@github.com:SpiritFlag/MoneyBook.git. 레거시 Git 이력·실거래·비공개 환경 설정을 가져오지 않았다.
 - Next.js 16.4.2 / React 19.3.1 / TypeScript 6.0.3 / Tailwind CSS 4.3.3 / shadcn Button·Radix Slot / SWR / Zod를 사용한다.
@@ -35,7 +35,7 @@ Clerk Android Hosted Auth에는 사용하는 앱 패키지와 콜백을 등록�
 
 - `book-navigation.ts`는 내역 검색을 포함한 주요 메뉴와 하위 경로의 소속을 정의한다. `BookNav`는 장부·돈의 흐름·기록 정리 그룹과 모바일 전체 메뉴를, `BookSectionNav`는 목록 화면의 하위 탭을 렌더링한다. 기존 경로는 유지하며 상세·입력에는 기존 돌아가기 흐름을 사용한다. 대출의 하위 메뉴는 기존 `LoanNav`가 담당한다.
 - 공통 기록하기는 지출 입력으로 바로 이동하며 펼침 메뉴에서 수입·이동·교통·템플릿을 선택한다. 일일 화면의 지출 기록 버튼은 조회 날짜를 계속 전달한다. 지출 입력 순서는 실제 결제 → 결제수단·날짜와 연결 충전 → 상품 명세 → 본인 부담 → 메모다. 명세 편집·저장 계산은 변경하지 않는다.
-- `/review`는 기존 `useBook`의 계정별 조회를 재사용하는 읽기 전용 집계 화면이다. `book-review.ts`는 원화 미확정 외화 카드 승인, 명세 초과 차이, 미회수 분담금, 미출금 통행료를 그룹별로 계산한다. 완전 취소 거래는 제외하고 명세 미상·이종 통화 대조 보류는 검산 오류로 올리지 않는다. 서로 다른 통화를 총액으로 합산하지 않으며 같은 거래는 여러 확인 항목에 나올 수 있다. 링크는 원거래 상세와 기존 카드·대출·정산 화면으로 연결한다. 새 API·DB 필드·상태 저장은 없다.
+- `/review`는 기존 `useBook`의 계정별 집계, 작성 중인 지출 초안, MCP 쓰기 설정을 한 화면에 제공한다. `book-review.ts`는 원화 미확정 외화 카드 승인, 명세 초과 차이, 미회수 분담금, 미출금 통행료를 그룹별로 계산한다. 완전 취소 거래는 제외하고 명세 미상·이종 통화 대조 보류는 검산 오류로 올리지 않는다. 서로 다른 통화를 총액으로 합산하지 않으며 같은 거래는 여러 확인 항목에 나올 수 있다. 링크는 원거래 상세와 기존 카드·대출·정산 화면으로 연결한다. 초안과 쓰기 설정은 아래 경제활동 MCP와 지출 초안 항목을 따른다.
 - 일일 거래 미리보기(`transaction-list`), 캐릭터, 상세 영수증·명세 연결선 구성은 기존 구현을 유지한다. 카드·자산의 옆 미리보기와 월간 필터 등 세부 UX는 아직 적용하지 않았다.
 
 | 경로 | 역할 |
@@ -174,21 +174,27 @@ Clerk Android Hosted Auth에는 사용하는 앱 패키지와 콜백을 등록�
 - `saveLoanPayment`는 같은 계정의 대출·원화 계좌, 일정 대조·revision·재시도·동일 일정 중복을 공통 장부 트랜잭션에서 검증한다. 기존 자료에 같은 회차(회차가 없으면 같은 예정일)의 납부가 있으면 중복 생성을 거절한다. 회차가 있는 기존 납부는 실제 날짜가 달라도 같은 일정으로 인식한다. 날짜·금액만으로 다른 기존 지출을 자동 연결하지 않는다. 일반 지출 수정으로 납입 연결을 지울 수 없으며 대출의 전용 폼에서 수정한다.
 - 저장한 `Book.loans`의 기존 납부·상환예정표·확인 원금은 보존한다. 웹 `listLoans`는 활성 지출에서 연결 납부를 파생하여 목록·상세에 함께 반환한다. `recordedRemainingPrincipal`은 확인 원금에서 informationDate 다음 날부터 오늘까지 새로 기록한 상환 원금을 차감한 계산값이다. 확인일 이전·당일과 미래 납입을 다시 차감하지 않는다. 확인일 이후 등록한 원금 합계가 확인 잔액을 넘으면 저장을 거절한다. 다음 납부는 기존 다음 예정일(없으면 확인일)부터 날짜가 알려진 미납 일정 중 첫 건이며 날짜 없는 회차를 추정하지 않는다.
 - 거래 상세에서 원리금 납입 수정으로 이동하며 기존 휴지통으로 삭제·복원한다. 대출 이력·계산 잔액도 활성 지출에서 함께 바뀌고 복원 시 일정 중복을 재검증한다. 계정별 SWR의 지출·대출 목록·상세를 함께 갱신한다. 기존 자료만 있는 과거 납부는 출금으로 자동 생성하지 않는다.
-- JSONB의 선택 필드 확장이며 SQL migration은 없다. 운영 writer가 새 expense 필드를 이해하는 버전으로 배포된 뒤 실제 납입을 기록한다. 버디 평가는 다시 켜지 않으며 MCP는 아래 읽기 전용 탐색 경로를 사용한다. 회귀 테스트는 `loan-payment.test.ts`, 별도 테스트 DB 검증은 `npx tsx scripts/test-loan-payments-neon.ts`다.
+- JSONB의 선택 필드 확장이며 SQL migration은 없다. 운영 writer가 새 expense 필드를 이해하는 버전으로 배포된 뒤 실제 납입을 기록한다. 버디 평가는 다시 켜지 않으며 MCP는 아래 계정별 탐색·기록 경로를 사용한다. 회귀 테스트는 `loan-payment.test.ts`, 별도 테스트 DB 검증은 `npx tsx scripts/test-loan-payments-neon.ts`다.
 
-### 읽기 전용 경제활동 MCP
+### 경제활동 MCP와 지출 초안
 
 - 현재 소스의 features는 mcp=true, buddyReviews=false다. 새 코드를 빌드하면 /mcp와 OAuth discovery를 사용한다. 운영 반영은 사용자 승인 후 main의 Git 연동 배포를 사용하며 이 구현에서 인프라·OAuth 설정·DB 스키마·실거래는 변경하지 않는다. 폐기된 /buddy와 /api/buddy-reviews는 404/private no-store로 유지하고 기존 평가 데이터·내부 구현은 보존한다. MCP에서 평가 reader/writer를 생성하거나 등록하지 않는다.
-- mcp-server.ts는 mcp-handler/공식 SDK의 stateless HTTP 서버다. 도구는 7개: get_book_overview, explore_activity, search_records, get_record, inspect_assets, inspect_loans, inspect_recurring. 전부 읽기 전용이며 moneybook://guide에 의미·단위·불확실성·revision 규칙을 제공한다. 기존 get_buddy_review/save_buddy_review 및 예전 목록 도구는 등록하지 않는다. 서버는 LLM을 호출하거나 소비 평가를 저장하지 않는다.
+- [mcp-server.ts](src/lib/mcp-server.ts)는 stateless HTTP 방식으로 도구 21개를 등록한다. 기존 탐색 7종은 get_book_overview, explore_activity, search_records, get_record, inspect_assets, inspect_loans, inspect_recurring이다. 조회 전용 생성자는 이 7개만 등록한다. 실제 라우트는 아래 조회 3종과 쓰기 11종도 등록한다. moneybook://guide는 계산 기준을 안내하고 get_book_overview.allowedWrites는 로그인한 계정의 허용 범위를 반환한다.
+- [입력 준비](src/lib/mcp-expenses.ts)의 prepare_expense는 결제수단 ID·통화·유사 내역·중복 후보·검산·원화 소비·연결 충전을 장부 사본에서 확인한다. list_expense_drafts는 미확정 초안, list_pending_reviews는 초안과 원화액·명세 검산·분담금·미출금 통행료를 조회한다.
+- record_expense는 지출과 선택한 충전을 동시에 저장한다. basedOn은 일회성 원본의 거래명·분류·통화·결제수단을 이어받으며 reuseItems로 지정한 경우에만 상품을 새 ID로 복제한다. 이전 할인, 분담, 충전은 복제하지 않는다. 상품을 적었으나 합계가 맞지 않거나 필수 정보가 부족하면 status=draft, posted=false를 확인한다. record_recurring_expense는 직전 달 원본과 실제 결제 확인·금액·날짜가 필요하다. update_expense_details는 메모, 상품명, 상품·할인·가산 추가만 허용하고 기존 재화 평가와 연결 충전은 유지한다.
+- [금융 기록](src/lib/mcp-operations.ts)은 record_transfer, record_transit, record_toll, record_income, record_recovery, confirm_krw_amount로 구분한다. 이동·충전, 여정과 환승, 후불 통행료 이용, 입금, 실제 분담금 회수, 미확정 외화 신용카드 원화액만 처리한다. 대출 납입·보험금 배분·명세서·취소·삭제·자산 관리용 MCP 쓰기는 제공하지 않는다.
+- [쓰기 처리](src/lib/mcp-writes.ts)는 웹 세션의 GET/PUT /api/mcp-access로 설정한 계정별 mcpWriteEnabled가 true일 때만 허용한다. 기본값은 꺼짐이며 연결이 승인된 모든 OAuth 클라이언트에 적용한다. 모든 쓰기는 expectedRevision과 작업별 UUID requestId가 필요하다. 같은 요청은 동일한 본문과 ID로 재시도한다. 장부별 최근 256건의 요청 해시와 결과 식별자를 mcpRequests에 저장한다. DB 버전 충돌로 재시도할 때도 권한·중복·버전을 재검사한다. 다른 변경이 앞섰으면 book_changed에 따라 다시 조회한다. 유사 거래는 별도 거래임을 확인한 뒤에만 allowDuplicate를 보낸다.
+- save_expense_draft는 현지 시각과 빈 값을 보존하고 초안 수정에는 draftId와 draftRevision을 받는다. finalize_expense_draft는 검증에 성공하면 같은 ID로 지출을 만들고 초안을 제거한다. 웹 /review에서 GET /api/expense-drafts로 목록을 보고 기존 지출 편집기로 PUT(초안 저장), POST(확정)한다. Android의 자산 → 정리할 일은 /api/mobile?section=review의 drafts를 읽고 편집 중에는 기기에 보관한다. 확정 때 finalize-expense-draft 요청을 미전송 대기열에 담으며 충돌한 변경은 유지한다. 초안과 재시도 정보는 장부 JSONB의 선택 필드이고 생성 출처는 지출·금융 기록의 createdVia=mcp다. 별도 SQL 변경은 없다. 같은 DB에 쓰는 모든 서버가 새 필드를 보존하는 버전인지 확인한 뒤 기능을 켠다.
 - mcp-exploration.ts가 탐색용 계산을 담당한다. explore_activity는 today/week/month/range(최대 366일), 05시 기준 일회성 순소비·일별 흐름·분류/거래 증감 기여·큰 거래 ID·별도 실제 금융 흐름과 자산별 원인 증감을 반환한다. 기간형은 monthAmount를 통한 월간 맥락이며 주간 일할 배분하지 않는다. registeredMonth는 미래 날짜로 저장된 거래를 포함한 웹 월간 전체 합계다. 이번 달 기간형 비교도 별도의 월간 귀속 비교로 제공한다.
 - 기본 주는 월요일 시작이다. 진행 중인 오늘은 현황에 포함하고 비교에서는 제외한다. 이번 주는 지난주, 이번 달은 지난달과 같은 수의 완료 장부일을 비교한다. 월 길이가 다르면 짧은 쪽에 맞추고 실제 비교 날짜를 응답한다. 첫날에는 완료일 비교가 null이다. today는 최근 7개 완료 장부일을 맥락으로 제공한다. range는 미래 종료일을 오늘로 제한한 관측 구간과 같은 길이의 직전 구간을 사용하고 오늘은 비교에서 제외한다. categoryContributions는 전체 분류 증감이며 상위 transactionContributions는 증감의 근거 거래이지 인과 추정이 아니다.
 - search_records는 거래명·상품명·메모·분류의 리터럴 검색, book/use/payment 날짜와 혼합 상품 분류 필터를 제공한다. 금융 기록의 단계·납부·충전 날짜도 검색한다. 소비처 별칭·실제 섭취량·자동 반복 패턴을 추정하지 않는다. 검색은 요약을, get_record는 상품/할인/여정/배분/명세서/템플릿 원본과 페이지형 연결 관계를 제공한다.
 - inspect_assets는 operationPostings+assetLedger+assetPosition을 사용한다. 날짜는 실제 결제일이며 통화별 최소 단위로 변동 원인(지출 결제·이동·카드대금·보험/분담 회수·대출 상환 등)을 나눈다. 연결 대출 원금·이자·수수료 합계도 제공한다. 기준잔액 미확인은 null, 순변동은 계산 가능하다. 현재 저장 환율로 평가하며 종합 순자산이 아니다. assetId를 지정하면 원장 전후 잔액과 원본 ID를 페이지로 조회한다. 기간 필터 전에 잔액을 계산하며 end 미지정 원장은 asOf까지만 제공한다.
 - inspect_loans는 loansWithPayments로 최신 연결 납입·계산 잔액을 합성하고 monthlyLoanPayments로 웹과 같은 예정월·실제 납입 대응을 사용한다. overview/schedule/repayments/events를 선택하며 대출·날짜로 좁힌다. 예정일 미확인은 기간 합계에서 제외하고 개수를 알려주며 get_record로 전체 원본을 읽을 수 있다. 확인 잔액과 새 납입 반영 계산 잔액, 부분 예정표·지원 표기·미확인 조건을 구분한다. 대출 이력을 출금으로 다시 계산하지 않는다.
 - inspect_recurring은 recurringSeries/recurringRows를 사용한다. 월별 기록 상태와 시리즈별 실제 기록·직전 원본·결제 간격·동일 통화 금액 및 순소비 증감을 제공한다. 다음 결제 예정표는 만들지 않는다. 저장된 미래 날짜 기록도 이력에 포함함을 명시한다.
-- 모든 도구는 createNeonBookSnapshotReader의 계정별 단일 SELECT만 받는다. 일반 저장소 read의 만료 휴지통 정리는 거치지 않으며 빈 계정 행도 생성하지 않는다. 응답 bookRevision/readAt를 제공하고 후속 expectedRevision 불일치 시 계산 결과 대신 book_changed를 반환한다. 호출 사이 스냅샷을 고정/보관하지 않으므로 첫 탐색부터 재조회해야 한다. 요약 합계는 페이지 전체 대상이며 상세·관계·이력은 offset/limit/nextOffset(약 600KB 경계)로 이어 읽는다. 큰 원본 한 건은 자르지 않는다.
+- 조회 도구는 createNeonBookSnapshotReader의 계정별 단일 SELECT만 받는다. 일반 저장소 read의 만료 휴지통 정리는 거치지 않으며 빈 계정 행도 생성하지 않는다. 응답 bookRevision/readAt를 제공하고 후속 expectedRevision 불일치 시 계산 결과 대신 book_changed를 반환한다. 호출 사이 스냅샷을 고정/보관하지 않으므로 첫 탐색부터 재조회해야 한다. 요약 합계는 페이지 전체 대상이며 상세·관계·이력은 offset/limit/nextOffset(약 600KB 경계)로 이어 읽는다. 큰 원본 한 건은 자르지 않는다.
 - 인증은 기존 Clerk OAuth 온라인 검증, 정확한 /mcp audience·허용 client ID·profile scope·만료/취소 검사와 계정 격리를 유지한다. 웹 세션 쿠키·공유 secret로 대체하지 않는다. MCP_RESOURCE_URL, CLERK_AUTHORIZATION_SERVER, CLERK_SECRET_KEY, DATABASE_URL과 OAuth 클라이언트 허용 목록을 사용하며 설정 누락 503·인증 실패 401·scope 부족 403이다. 응답은 private/no-store다. 운영 연결 주소는 https://moneybook.spiritflag.work/mcp이며 새 버전 배포 후 클라이언트 도구 목록을 새로고침해야 한다.
 - `CLERK_OAUTH_ALLOWED_CLIENT_IDS`에는 ChatGPT의 `https://chatgpt.com/oauth/client.json`과 Muse의 Clerk 애플리케이션 Client ID를 쉼표로 구분해 등록한다. 앞뒤 공백과 빈 항목, 중복을 제거하고 대소문자까지 정확히 일치하는 값만 허용한다. 변수가 없을 때만 기존 단일 `CLERK_OAUTH_CLIENT_ID`를 사용한다. 빈 목록이나 자리표시자, 와일드카드(`*`)를 설정하면 503으로 거절한다.
+- mcp-writes.test.ts는 SDK 도구 목록·권한·중복·초안 이어쓰기와 원본 보존을 확인한다. mcp-operations.test.ts는 금융 쓰기 6종을 검증한다. test:db는 전용 테스트 DB의 임시 계정에서 동시 재전송과 초안 확정 경합도 검증한다.
 - 검증은 mcp-exploration.test.ts의 계산/SDK 탐색, mcp.test.ts의 인증·격리·프로토콜·원장/소비, buddy-review.test.ts의 평가 도구 부재, test:db의 실제 SELECT 전후 revision/payload 보존으로 구성한다. check-paused-features.mjs는 폐기된 버디 경로 차단과 무인증 MCP 거절을 확인한다. 실제 운영 OAuth 연결과 실거래 탐색은 운영 배포 뒤 별도 검증한다. 로컬 HTTP 서버와 공식 MCP SDK로 주간 탐색→의료비 검색→보험금 연결→revision 변경을 검증했고, 격리 Neon DB의 SELECT reader도 조회 전후 장부와 revision을 보존했다.
 
 npm run dev → http://localhost:4320. Clerk 미들웨어의 로컬 rewrite와 일치하도록 dev/start의 hostname을 localhost로 통일했다. 이전 보관 웹 4318과 별개다. 개발 서버와 빌드를 동시에 시작하면 생성 타입 파일이 충돌할 수 있다. 최종 브라우저 검증 및 현재 실행은 npm run build 후 npm start를 사용했다. 이전 인증 작업의 개발 모드 반복 새로고침 원인은 미해결이며 이번 DB 연결의 프로덕션 빌드 실행에서는 발생하지 않았다.

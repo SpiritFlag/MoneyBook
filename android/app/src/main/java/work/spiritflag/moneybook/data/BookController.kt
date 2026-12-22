@@ -86,7 +86,8 @@ internal class BookController(
         editDraft = ::editDraft,
         closeEditor = ::closeEditor,
         discardDraft = ::discardDraft,
-        saveDraft = ::saveDraft,
+        saveDraft = { saveDraft() },
+        confirmDuplicate = { saveDraft(confirmDuplicate = true) },
         openCollection = ::openCollection,
         closeCollection = ::closeCollection,
         trashRecord = ::trashRecord,
@@ -477,7 +478,7 @@ internal class BookController(
         val active = owner ?: return
         val current = model.value
         if (current.draftSaving || current.draft?.id != draft.id) return
-        model.update { it.copy(draft = draft, draftError = null) }
+        model.update { it.copy(draft = draft, draftError = null, duplicateWarning = null) }
         scope.launch {
             try {
                 persist(active, StoredDraft(draft))
@@ -503,7 +504,7 @@ internal class BookController(
             try {
                 persist(active, null)
                 if (isSelected(active)) model.update { it.copy(draft = null, editorOpen = false, draftPending = false,
-                    draftSaving = false, draftError = null, conflictRecord = null) }
+                    draftSaving = false, draftError = null, conflictRecord = null, conflictDraft = null, duplicateWarning = null) }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -513,27 +514,33 @@ internal class BookController(
         }
     }
 
-    private fun saveDraft() {
+    private fun saveDraft(confirmDuplicate: Boolean = false) {
         val active = owner ?: return
         val source = api ?: return
         val current = model.value
         val draft = current.draft ?: return
         if (current.draftSaving) return
         val reviewedRevision = current.conflictRecord?.takeIf { it.row.id == draft.id }?.revision
-        val submitted = if (reviewedRevision != null) draft.copy(revision = reviewedRevision) else draft
+        val reviewedDraft = current.conflictDraft?.takeIf { it.id == draft.id && draft.draftRevision != null }
+        if (confirmDuplicate && (draft.draftRevision == null || current.duplicateWarning == null)) return
+        val submitted = when {
+            reviewedDraft != null -> draft.copy(draftRevision = reviewedDraft.draftRevision)
+            reviewedRevision != null && draft.draftRevision == null -> draft.copy(revision = reviewedRevision)
+            else -> draft
+        }
         model.update { it.copy(draftSaving = true, draftError = null) }
         scope.launch {
             try {
                 onDisk {
-                    offlineStore.enqueue(source.base, active, queueDraft(source, submitted))
+                    offlineStore.enqueue(source.base, active, queueDraft(source, submitted, allowDuplicate = confirmDuplicate))
                     // The outbox is already durable. A leftover matching draft is
                     // suppressed when the same account opens again.
                     runCatching { disk.write(source.base, active, null) }
                 }
                 if (!isSelected(active)) return@launch
                 model.update { it.copy(draft = null, editorOpen = false, draftPending = false,
-                    draftSaving = false, draftError = null, conflictRecord = null,
-                    offline = !networkAvailable() || it.offline, notice = "기기에 기록을 저장했어요.") }
+                    draftSaving = false, draftError = null, conflictRecord = null, conflictDraft = null,
+                    duplicateWarning = null, offline = !networkAvailable() || it.offline, notice = "기기에 기록을 저장했어요.") }
                 publishQueue(active)
                 schedule()
             } catch (cancel: CancellationException) {
@@ -544,9 +551,11 @@ internal class BookController(
         }
     }
 
-    private fun queueDraft(source: MoneyBookApi, draft: ExpenseDraft, attempted: Boolean = false): QueuedChange {
+    private fun queueDraft(
+        source: MoneyBookApi, draft: ExpenseDraft, attempted: Boolean = false, allowDuplicate: Boolean = false,
+    ): QueuedChange {
         val recordId = draftRecordId(draft)
-        val payload = source.prepareSave(draft.copy(id = recordId), normalizeTimes = !attempted)
+        val payload = source.prepareSave(draft.copy(id = recordId), normalizeTimes = !attempted, allowDuplicate = allowDuplicate)
         return QueuedChange(UUID.randomUUID().toString(), recordId, draftRecordKind(draft),
             draft.title.ifBlank { "이름 없는 기록" }, draft.date, "POST", payload,
             draftJson = draft.toJson().toString(), attempted = attempted)
@@ -578,10 +587,16 @@ internal class BookController(
                     ?: return@withQueueFeedback
                 if (!change.canDiscard) return@withQueueFeedback
                 val editable = change.draftJson?.let { JSONObject(it).toDraft() }
-                val latest = if (change.state == ChangeState.CONFLICT) {
-                    if (!networkAvailable() || account.owner != active) {
-                        throw QueueProblem("인터넷에 연결한 뒤 장부의 최신 거래를 확인해 주세요.")
-                    }
+                val conflict = change.state == ChangeState.CONFLICT
+                if (conflict && (!networkAvailable() || account.owner != active)) {
+                    throw QueueProblem("인터넷에 연결한 뒤 장부의 최신 내용을 확인해 주세요.")
+                }
+                val latestDraft = if (conflict && editable?.draftRevision != null) {
+                    source.collection(active, "review", change.date).actions
+                        .firstOrNull { it.draft.id == change.recordId }?.draft
+                        ?: throw QueueProblem("이미 확정됐거나 없어진 초안이에요. 기기의 변경은 남겨뒀어요. 장부에서 확인해 주세요.")
+                } else null
+                val latest = if (conflict && latestDraft == null) {
                     if (change.recordKind !in setOf("expense", "operation", "loan")) {
                         throw QueueProblem("장부에서 최신 내용을 확인한 뒤 이 변경을 정리해 주세요. 미전송 입력은 그대로 기기에 있어요.")
                     }
@@ -613,7 +628,9 @@ internal class BookController(
                     }
                     if (isSelected(active)) {
                         model.update { it.copy(pendingOpen = false, editorOpen = true, draft = editable,
-                            draftPending = false, conflictRecord = latest, draftError = change.error) }
+                            draftPending = false, conflictRecord = latest, conflictDraft = latestDraft,
+                            duplicateWarning = change.error?.takeIf { change.state == ChangeState.DUPLICATE },
+                            draftError = change.error) }
                         publishQueue(active)
                     }
                 } finally {
@@ -697,7 +714,11 @@ internal class BookController(
                                 onDisk { offlineStore.replace(source.base, active, pass.defer(queued, error)) }
                             }
                             error is ApiProblem && isRejected(error.status) -> {
-                                val state = if (error.status == 409) ChangeState.CONFLICT else ChangeState.REJECTED
+                                val state = when {
+                                    error.status != 409 -> ChangeState.REJECTED
+                                    error.code == "possible_duplicate" -> ChangeState.DUPLICATE
+                                    else -> ChangeState.CONFLICT
+                                }
                                 onDisk { offlineStore.replace(source.base, active, next.copy(state = state, error = display(error))) }
                             }
                             else -> {

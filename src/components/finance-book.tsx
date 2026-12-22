@@ -346,6 +346,7 @@ export function RecordPage({
         <header className="daily-summary p-6 sm:p-8">
           <p className="text-xs text-primary">
             {operationLabels[op.kind]} · {op.date} · {op.time ?? "시각 미확인"}
+            {op.createdVia === "mcp" && " · MCP 작성"}
           </p>
           <h1 className="mt-3 break-words text-3xl font-bold">{op.title}</h1>
           {op.kind !== "transfer" && op.kind !== "template" ? (

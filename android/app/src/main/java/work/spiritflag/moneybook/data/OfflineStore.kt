@@ -15,6 +15,7 @@ internal data class SavedSelection(val owner: String?, val signedOut: Boolean = 
 internal enum class ChangeState(val label: String) {
     QUEUED("queued"),
     CONFLICT("conflict"),
+    DUPLICATE("duplicate"),
     REJECTED("rejected"),
 }
 
@@ -43,6 +44,11 @@ internal data class QueuedChange(
         canReview = canDiscard && (draftJson != null || state == ChangeState.CONFLICT),
         canDiscard = canDiscard,
         recordId = recordId,
+        // Even a draft already finalized elsewhere must leave local edits visible.
+        localDraft = if (state == ChangeState.CONFLICT && draftJson != null) runCatching {
+            val raw = JSONObject(draftJson)
+            if (!raw.isNull("draftRevision")) raw.toDraft() else null
+        }.getOrNull() else null,
     )
 
     fun json(): JSONObject = JSONObject()

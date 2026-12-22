@@ -64,7 +64,8 @@ internal fun PendingChangesPage(state: AppState, actions: AppActions) {
             items(state.pendingChanges, key = { it.id }) { change ->
                 val colors = MaterialTheme.colorScheme
                 val label = when (change.state) {
-                    "conflict" -> "웹에서 바뀐 기록 확인"
+                    "conflict" -> "서버에서 바뀐 내용 확인"
+                    "duplicate" -> "중복 가능성 확인"
                     "rejected" -> "입력 다시 확인"
                     else -> "기기에 저장 · 동기화 대기"
                 }
@@ -74,6 +75,10 @@ internal fun PendingChangesPage(state: AppState, actions: AppActions) {
                         Text(change.date + " · " + label, style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant)
                         change.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        change.localDraft?.let { local ->
+                            Text("내가 편집한 내용", style = MaterialTheme.typography.labelLarge)
+                            Text(draftSummary(local, state.day), style = MaterialTheme.typography.bodySmall)
+                        }
                         if (change.canReview || change.canDiscard) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (change.canReview) TextButton(onClick = { actions.reviewPending(change.id) }) { Text("내용 확인") }

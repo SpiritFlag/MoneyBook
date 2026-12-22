@@ -1,4 +1,5 @@
 import { isCustomCurrency, isLegacyGameCurrencyCode, gameCurrencySchema, gameCurrencyInputSchema } from "./currency";
+import { sharedDraftSchema, requestReceiptSchema } from "./shared-draft";
 import { toMinor } from "./expense";
 import { checkExpenseTimes } from "./expense-time";
 import { valueInWon } from "./asset";
@@ -20,12 +21,12 @@ import { isRecurringEnded, recurringEndSchema, recurringRows, recurringSeries, s
 export class RepositoryError extends Error {
   constructor(message: string, public status: number) { super(message); this.name = "RepositoryError"; }
 }
-export const storedSchema = z.object({ version: z.literal(1), gameCurrencies: z.array(gameCurrencySchema).default([]), cards: z.array(cardSchema).default([]), expenses: z.array(expenseSchema), assets: z.array(assetSchema).default([]), operations: z.array(operationSchema).default([]), loans: z.array(loanSampleSchema).default([]), trash: z.array(trashEntrySchema).optional(), recurringEnds: z.array(recurringEndSchema).optional() });
+export const storedSchema = z.object({ version: z.literal(1), mcpWriteEnabled: z.boolean().optional(), expenseDrafts: z.array(sharedDraftSchema).optional(), mcpRequests: z.array(requestReceiptSchema).optional(), gameCurrencies: z.array(gameCurrencySchema).default([]), cards: z.array(cardSchema).default([]), expenses: z.array(expenseSchema), assets: z.array(assetSchema).default([]), operations: z.array(operationSchema).default([]), loans: z.array(loanSampleSchema).default([]), trash: z.array(trashEntrySchema).optional(), recurringEnds: z.array(recurringEndSchema).optional() });
 export type Book = z.infer<typeof storedSchema>;
 export type PersistBook = (book: Book) => Promise<void>;
 export interface BookStorage {
   read(): Promise<Book>;
-  transact<T>(operation: (book: Book, persist: PersistBook) => Promise<T>): Promise<T>;
+  transact<T>(operation: (book: Book, persist: PersistBook, revision?: number) => Promise<T>): Promise<T>;
 }
 
 // 자산과 지출을 같은 쓰기 큐·파일에서 검증하고 저장합니다.
@@ -136,12 +137,12 @@ export function createBookRepository(storage: BookStorage) {
         const t = input.topup;
         const date = t.sameTime ? input.paymentDate : t.date;
         const previous = book.operations[linked];
-        const transfer: Operation = { ...newOperation("transfer", date), title: `${input.title} · 연결 충전`, parentId: id, time: t.sameTime ? input.time : t.time, rows: [{ ...newRow(date, "topup"), fromId: t.fromId, cardId: t.cardId, debitCardId: t.debitCardId, toId: input.assetId, amount: t.amount, received: t.received, rate: t.rate, time: t.sameTime ? input.time : t.time }], id: previous?.id ?? randomUUID(), revision: previous ? previous.revision + 1 : 1, createdAt: previous?.createdAt ?? now, updatedAt: now };
+        const transfer: Operation = { ...newOperation("transfer", date), title: `${input.title} · 연결 충전`, parentId: id, time: t.sameTime ? input.time : t.time, rows: [{ ...newRow(date, "topup"), fromId: t.fromId, cardId: t.cardId, debitCardId: t.debitCardId, toId: input.assetId, amount: t.amount, received: t.received, rate: t.rate, time: t.sameTime ? input.time : t.time }], ...(previous?.createdVia && { createdVia: previous.createdVia }), id: previous?.id ?? randomUUID(), revision: previous ? previous.revision + 1 : 1, createdAt: previous?.createdAt ?? now, updatedAt: now };
         if (previous) book.operations[linked] = transfer; else book.operations.push(transfer);
       } else if (linked >= 0) {
         book.operations[linked] = { ...book.operations[linked], parentId: "", revision: book.operations[linked].revision + 1, updatedAt: now };
       }
-      const record: Expense = { ...input, id, revision: index >= 0 ? expenses[index].revision + 1 : 1, createdAt: index >= 0 ? expenses[index].createdAt : now, updatedAt: now };
+      const record: Expense = { ...input, ...(expenses[index]?.createdVia && { createdVia: expenses[index].createdVia }), id, revision: index >= 0 ? expenses[index].revision + 1 : 1, createdAt: index >= 0 ? expenses[index].createdAt : now, updatedAt: now };
       const previousExpense = expenses[index];
       if (previousExpense && (previousExpense.installmentMonths || record.installmentMonths) &&
           (previousExpense.installmentMonths !== record.installmentMonths || previousExpense.paymentMethod !== record.paymentMethod || previousExpense.currency !== record.currency ||
@@ -153,6 +154,19 @@ export function createBookRepository(storage: BookStorage) {
       if (index >= 0) expenses[index] = record; else expenses.unshift(record);
       await write(book, persist);
       return expenses;
+    });
+  }
+  // Updating a receipt must never revalue a historical payment or recreate its top-up.
+  function saveReceipt(id: string, revision: number, details: Pick<ExpenseInput, "items" | "adjustments" | "memo">) {
+    return enqueue(async (book, persist) => {
+      const prior = book.expenses.find(e => e.id === id);
+      if (!prior || prior.loanPayment) throw new RepositoryError("명세를 수정할 거래를 찾을 수 없어요.", 404);
+      if (prior.revision !== revision) throw new RepositoryError("거래가 변경됐어요. 다시 확인해 주세요.", 409);
+      const { items, adjustments, memo } = details;
+      const next = expenseSchema.parse({ ...prior, items, adjustments, memo, revision: revision + 1, updatedAt: new Date().toISOString() });
+      book.expenses[book.expenses.indexOf(prior)] = next;
+      await write(book, persist);
+      return next;
     });
   }
   function recurringSnapshot(book: Book) {
@@ -274,7 +288,7 @@ export function createBookRepository(storage: BookStorage) {
       }
       if (previous?.kind === "cancel" && (previous.sourceId !== input.sourceId || previous.cancelRoute !== input.cancelRoute || previous.cancelScope !== input.cancelScope)) throw new RepositoryError("취소 수정 시 원거래·처리 방식·전액/부분 구분은 바꿀 수 없어요.", 400);
       const now = new Date().toISOString();
-      const record: Operation = { ...input, id, revision: previous ? previous.revision + 1 : 1, createdAt: previous?.createdAt ?? now, updatedAt: now };
+      const record: Operation = { ...input, ...(previous?.createdVia && { createdVia: previous.createdVia }), id, revision: previous ? previous.revision + 1 : 1, createdAt: previous?.createdAt ?? now, updatedAt: now };
       if (previous) book.operations[index] = record; else book.operations.push(record);
       if (input.kind === "cancel" && input.cancelRoute === "exclude") {
         // Unpaid statements are adjusted together with the cancellation in one transaction.
@@ -440,7 +454,7 @@ export function createBookRepository(storage: BookStorage) {
       return { added, total: book.loans.length };
     });
   }
-  return { endRecurring, listRecurring: async () => recurringSnapshot(await read()), reorderAssets, setAssetVisibility, listMonthlyLoanPayments, saveLoanPayment, listTrash: async () => retainedTrash((await read()).trash ?? []), moveToTrash, restoreTrash, listGameCurrencies: async () => (await read()).gameCurrencies, saveGameCurrency, listCards: async () => (await read()).cards, saveCard, list: async () => (await read()).expenses, listAssets: async () => (await read()).assets, listOperations: async () => (await read()).operations, listLoans: async () => { const book = await read(); return loansWithPayments(book.loans, book.expenses); }, importLoans, save, saveAsset, saveOperation };
+  return { saveReceipt, endRecurring, listRecurring: async () => recurringSnapshot(await read()), reorderAssets, setAssetVisibility, listMonthlyLoanPayments, saveLoanPayment, listTrash: async () => retainedTrash((await read()).trash ?? []), moveToTrash, restoreTrash, listGameCurrencies: async () => (await read()).gameCurrencies, saveGameCurrency, listCards: async () => (await read()).cards, saveCard, list: async () => (await read()).expenses, listAssets: async () => (await read()).assets, listOperations: async () => (await read()).operations, listLoans: async () => { const book = await read(); return loansWithPayments(book.loans, book.expenses); }, importLoans, save, saveAsset, saveOperation };
 }
 
 // HMR 때 검증·저장 함수는 새로 만들고 쓰기 큐만 공유합니다.

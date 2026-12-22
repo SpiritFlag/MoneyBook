@@ -131,6 +131,38 @@ class MoneyBookAppTest {
     }
 
     @Test
+    fun opensReviewDraftAndRequiresExplicitConsentToPostASimilarExpense() {
+        val date = "2026-12-21"
+        val draft = ExpenseDraft("draft", date = date, title = "편의점", amount = "4200", category = "food",
+            paymentId = "asset:money", draftRevision = 4)
+        val day = DayData(date, "0원", 0, emptyList(), emptyList(),
+            listOf(PaymentChoice("asset:money", "머니", "stored", "KRW", "money")),
+            listOf(CategoryChoice("food", "식비")))
+        var state by mutableStateOf(AppState(date, signedIn = true, day = day, collectionOpen = true,
+            collection = CollectionData("정리할 일", emptyList(), actions = listOf(
+                NativeActionRow("편의점", "결제수단 확인", draft)))))
+        var confirmations = 0
+        val actions = AppActions(signIn = {}, signOut = {}, selectDate = {}, refreshDay = {}, search = {},
+            openAsset = {}, closeAsset = {}, openRecord = {}, closeRecord = {}, openEditor = {},
+            editRecord = { state = state.copy(draft = it, editorOpen = true) },
+            editDraft = {}, closeEditor = {}, discardDraft = {},
+            saveDraft = { state = state.copy(duplicateWarning = "비슷한 지출이 있어요.") },
+            confirmDuplicate = { confirmations++ })
+        compose.setContent { MoneyBookApp(state, actions) }
+        compose.onNodeWithText("버디가 작성한 지출 초안 · 1건").assertIsDisplayed()
+        compose.onNodeWithText("2026-12-21 · 4200 원 · 결제수단 확인").assertIsDisplayed()
+        compose.onNodeWithText("편의점").performClick()
+        compose.onNodeWithText("버디의 지출 초안").assertIsDisplayed()
+        compose.onNodeWithText("지출로 확정").performClick()
+        compose.onNodeWithText("중복 확인").performClick()
+        compose.onNodeWithText("다시 확인").performClick()
+        compose.runOnIdle { assertEquals(0, confirmations) }
+        compose.onNodeWithText("중복 확인").performClick()
+        compose.onNodeWithText("별개로 확정").performClick()
+        compose.runOnIdle { assertEquals(1, confirmations) }
+    }
+
+    @Test
     fun timeFieldAcceptsFourDigitsAndCanBeCleared() {
         var time by mutableStateOf<String?>(null)
         compose.setContent {

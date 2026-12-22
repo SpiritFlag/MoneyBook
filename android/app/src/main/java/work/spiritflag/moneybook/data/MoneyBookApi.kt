@@ -28,7 +28,7 @@ import java.net.URL
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 
-internal class ApiProblem(val status: Int, message: String) : IOException(message)
+internal class ApiProblem(val status: Int, message: String, val code: String? = null) : IOException(message)
 internal data class SavedRecord(val id: String, val kind: String, val date: String)
 
 internal class ExpenseTimeZonesUnavailable : Exception(
@@ -36,7 +36,8 @@ internal class ExpenseTimeZonesUnavailable : Exception(
 )
 
 internal fun JSONObject.requiresExpenseTimeZones(): Boolean {
-    val details = optJSONObject("expenseDetails") ?: optJSONObject("operation")?.optJSONObject("template")
+    val details = optJSONObject("expense")?.optJSONObject("expenseDetails") ?: optJSONObject("expenseDetails")
+        ?: optJSONObject("operation")?.optJSONObject("template")
         ?: return false
     return listOf("paymentTimeZone", "useTimeZone").any { key ->
         details.stringOrNull(key)?.let { it != KOREA_ZONE } == true
@@ -215,6 +216,12 @@ internal class MoneyBookApi(
                     recurringEndAction(entry),
                 )
             }.flatten()
+            "review" -> json.objects("drafts") { entry ->
+                val draft = entry.toDraft()
+                require(draft.draftRevision != null && draft.revision == null && draft.kind == "expense")
+                val issue = entry.optJSONArray("issues")?.optString(0).orEmpty()
+                NativeActionRow(draft.title.ifBlank { "거래명 미확인" }, issue, draft)
+            }
             "trash" -> json.objects("entries") { restoreAction(it, selectedDate) }.filterNotNull()
             else -> emptyList()
         }
@@ -287,7 +294,7 @@ internal class MoneyBookApi(
 
     private fun won(amount: Long) = String.format(java.util.Locale.KOREA, "%,d원", amount)
 
-    fun prepareSave(draft: ExpenseDraft, normalizeTimes: Boolean = true): String {
+    fun prepareSave(draft: ExpenseDraft, normalizeTimes: Boolean = true, allowDuplicate: Boolean = false): String {
         val body = if (draft.operationJson != null) {
             val data = JSONObject(draft.operationJson)
             JSONObject().put("kind", draft.kind).put("id", draft.id).apply {
@@ -335,6 +342,17 @@ internal class MoneyBookApi(
         if (normalizeTimes) {
             body.normalizeDraftTimes()
             draft.expenseTimeProblem()?.let { throw QueueProblem(it) }
+        }
+        if (draft.draftRevision != null) {
+            if (draft.kind != "expense" || draft.revision != null || draft.operationJson != null || draft.date.isBlank()) {
+                throw QueueProblem("지출 초안의 날짜와 입력 내용을 확인해 주세요.")
+            }
+            body.remove("draftRevision")
+            // Distinct kind prevents older servers from silently creating an unrelated expense.
+            return JSONObject().put("kind", "finalize-expense-draft")
+                .put("id", draft.id).put("draftRevision", draft.draftRevision)
+                .put("expense", body).apply { if (allowDuplicate) put("allowDuplicate", true) }
+                .toString()
         }
         return body.toString()
     }
@@ -434,7 +452,7 @@ internal class MoneyBookApi(
                     404 -> "이 서버에 모바일 장부가 준비되지 않았어요."
                     else -> "장부 응답을 읽지 못했어요. 잠시 후 다시 시도해 주세요."
                 }
-                throw ApiProblem(if (ok) 502 else status, message)
+                throw ApiProblem(if (ok) 502 else status, message, json?.stringOrNull("code"))
             } finally {
                 connection.disconnect()
             }

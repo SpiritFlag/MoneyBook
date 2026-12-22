@@ -61,6 +61,7 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
     }
     val working = state.draftSaving || state.draftPending
     val expense = draft.kind == "expense"
+    val serverDraft = draft.draftRevision != null
     val income = draft.kind == "income"
     val transfer = draft.kind == "transfer"
     val canEditTerms = !working && (!expense || !draft.paymentLocked && !draft.installmentLocked)
@@ -84,6 +85,7 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
     val keyboard = LocalSoftwareKeyboardController.current
     var picking by rememberSaveable(draft.id) { mutableStateOf<String?>(null) }
     var discard by rememberSaveable(draft.id) { mutableStateOf(false) }
+    var askDuplicate by remember(draft.id, state.duplicateWarning) { mutableStateOf(false) }
     var switchTo by rememberSaveable(draft.id) { mutableStateOf<String?>(null) }
     var showReceipt by rememberSaveable(draft.id) {
         mutableStateOf(draft.category == "mixed" || draft.receipt?.items?.isNotEmpty() == true ||
@@ -105,7 +107,14 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
         }
     }
 
-    val problem = if (expense) draft.receiptProblem(paidCurrency, currencies) ?: draft.detailsProblem(paidCurrency, card) else null
+    val currencyMismatch = serverDraft && from?.assetId != null && from.currency != unit
+    val problem = when {
+        !expense -> null
+        currencyMismatch -> "결제수단과 초안의 통화가 달라요. 결제수단을 다시 선택해 주세요."
+        serverDraft && from == null && draft.paymentId.isNotBlank() -> "결제수단을 다시 선택해 주세요."
+        draft.date.isBlank() -> "결제 날짜를 선택해 주세요."
+        else -> draft.receiptProblem(paidCurrency, currencies) ?: draft.detailsProblem(paidCurrency, card)
+    }
     val parsed = draft.amount.takeUnless { it.endsWith('.') || it.startsWith('.') }?.toBigDecimalOrNull()
     val amountReady = parsed?.let { it.scale() <= paidCurrency.digits &&
         (if (expense) it.signum() >= 0 else it.signum() > 0) } == true
@@ -115,7 +124,11 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
 
     Column(Modifier.fillMaxSize()) {
         ReaderHeader(
-            if (draft.revision == null) "$label 기록" else "$label 수정",
+            when {
+                serverDraft -> "버디의 지출 초안"
+                draft.revision == null -> "$label 기록"
+                else -> "$label 수정"
+            },
             hint = if (state.draftPending) "저장 결과 확인 중" else "이 휴대폰에 초안 자동 저장",
             close = { if (!state.draftSaving) actions.closeEditor() },
         )
@@ -127,7 +140,10 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
             state.conflictRecord?.let { current ->
                 item(key = "conflicting-server-record") { EditorConflictCard(current) }
             }
-            if (draft.revision == null && !state.draftPending) item(key = "kind") {
+            state.conflictDraft?.let { latest ->
+                item(key = "conflicting-server-draft") { DraftConflictCard(latest, day) }
+            }
+            if (!serverDraft && draft.revision == null && !state.draftPending) item(key = "kind") {
                 RecordKindPicker(draft.kind, !working) { next ->
                     if (draft.title.isNotBlank() || draft.amount.isNotBlank() || draft.memo.isNotBlank() ||
                         draft.paymentId.isNotBlank() || draft.category.isNotBlank() || !draft.toAssetId.isNullOrBlank() ||
@@ -183,7 +199,8 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
                             picking = "currency"
                         }
                     }
-                    ChoiceField("날짜", date.format(spokenDay), !working, Glyph.Calendar, calendarAction(date) {
+                    ChoiceField("날짜", if (draft.date.isBlank()) "날짜 선택" else date.format(spokenDay),
+                        !working, Glyph.Calendar, calendarAction(date) {
                         change(draft.withPaymentDate(it.toString()))
                     })
                     NativeTimeField(if (expense) "결제 시각 (선택)" else "시각 (선택)", draft.time, !working) {
@@ -230,10 +247,13 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 if (!state.draftPending) TextButton(onClick = { discard = true }, enabled = !state.draftSaving) {
-                    Text("초안 버리기")
+                    Text(if (serverDraft) "기기 편집 취소" else "초안 버리기")
                 }
                 Button(
-                    onClick = { keyboard?.hide(); actions.saveDraft() },
+                    onClick = {
+                        keyboard?.hide()
+                        if (state.duplicateWarning != null) askDuplicate = true else actions.saveDraft()
+                    },
                     modifier = Modifier.weight(1f).heightIn(min = 49.dp), shape = FieldShape,
                     enabled = !state.draftSaving && (complete || state.draftPending),
                 ) {
@@ -242,7 +262,11 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
                     Text(when {
                         state.draftSaving -> " 저장 중"
                         state.draftPending -> "저장 다시 확인"
+                        state.duplicateWarning != null -> "중복 확인"
                         state.conflictRecord != null -> "검토한 내용 저장"
+                        state.conflictDraft != null -> "검토한 지출 확정"
+                        serverDraft && state.offline -> "기기에 확정 요청 저장"
+                        serverDraft -> "지출로 확정"
                         state.offline -> "기기에 저장"
                         else -> "저장"
                     }, fontWeight = FontWeight.Bold)
@@ -256,7 +280,7 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
             PickItem(it.id, it.name, currencies.getCurrency(it.currency).unit)
         }, draft.paymentId, { picking = null }) { id ->
             val choice = paymentChoices.firstOrNull { it.id == id } ?: return@PickDialog
-            if (id == draft.paymentId) return@PickDialog
+            if (id == draft.paymentId && !currencyMismatch) return@PickDialog
             change(draft.changePayment(choice, from, unit))
         }
         "target" -> PickDialog("도착 자산 선택", toChoices.mapNotNull { choice ->
@@ -276,10 +300,22 @@ internal fun ExpenseEditor(state: AppState, actions: AppActions) {
         }
     }
 
+    if (askDuplicate && state.duplicateWarning != null) AlertDialog(
+        onDismissRequest = { askDuplicate = false },
+        title = { Text("별개의 지출로 확정할까요?") },
+        text = { Text(state.duplicateWarning) },
+        dismissButton = { TextButton(onClick = { askDuplicate = false }) { Text("다시 확인") } },
+        confirmButton = { TextButton(onClick = {
+            askDuplicate = false
+            actions.confirmDuplicate()
+        }) { Text("별개로 확정") } },
+    )
+
     if (discard || switchTo != null) AlertDialog(
         onDismissRequest = { discard = false; switchTo = null },
-        title = { Text("작성 중인 초안을 버릴까요?") },
-        text = { Text("이 휴대폰에 자동 저장된 내용이 지워져요.") },
+        title = { Text(if (serverDraft) "기기에서 편집한 내용을 버릴까요?" else "작성 중인 초안을 버릴까요?") },
+        text = { Text(if (serverDraft) "이 휴대폰의 수정 내용만 지워요. 서버의 초안은 유지돼요."
+            else "이 휴대폰에 자동 저장된 내용이 지워져요.") },
         dismissButton = { TextButton(onClick = { discard = false; switchTo = null }) { Text("계속 작성") } },
         confirmButton = {
             TextButton(onClick = {
@@ -298,11 +334,14 @@ private fun ExpenseDraft.changePayment(choice: PaymentChoice, previous: PaymentC
     val chosen = current ?: choice.currency
     val changed = if (chosen == oldCurrency) this else changeCurrency(oldCurrency, chosen)
     return changed.copy(
-        paymentId = choice.id, paymentName = choice.name, currency = current,
+        paymentId = choice.id, paymentName = choice.name, currency = if (draftRevision != null) chosen else current,
         toAssetId = toAssetId.takeIf { "asset:$it" != choice.id }, received = null,
         expenseDetails = changed.expenseDetails?.let { details ->
             details.copy(
-                topup = details.topup.takeIf { previous?.assetId != null && previous.assetId == choice.assetId },
+                topup = details.topup.takeIf {
+                    (previous?.assetId != null && previous.assetId == choice.assetId) ||
+                        (draftRevision != null && previous == null && choice.assetId != null)
+                },
                 installmentMonths = details.installmentMonths.takeIf { choice.kind == "card" },
             )
         },
@@ -314,6 +353,46 @@ private fun ExpenseDraft.changeCurrency(oldCurrency: String, next: String) = cop
     receipt = receipt?.let { if (it.currency == oldCurrency) it.copy(currency = next, total = null) else it },
     expenseDetails = if (kind == "expense") details().copy(krwAmount = null, valuationRate = null, valuationSource = null) else expenseDetails,
 )
+
+internal fun draftSummary(latest: ExpenseDraft, day: DayData?): String {
+    val choices = day?.choices.orEmpty()
+    val payment = choices.firstOrNull { it.id == latest.paymentId }
+    val currency = latest.currency ?: payment?.currency
+    val unit = expenseCurrencies(day).firstOrNull { it.id == currency }?.unit.orEmpty()
+    val category = day?.categories?.firstOrNull { it.id == latest.category }?.name
+    val details = latest.details()
+    return listOfNotNull(
+        latest.title.ifBlank { "거래명 미확인" },
+        latest.amount.takeIf { it.isNotBlank() }?.let { "$it $unit" } ?: "금액 미확인",
+        latest.date.ifBlank { "날짜 미확인" } + (latest.time?.let { " $it" } ?: ""),
+        payment?.name ?: latest.paymentName?.ifBlank { null } ?: "결제수단 미확인",
+        category,
+        details.useDate.takeUnless { details.useDateFollowsPayment }?.let { "이용일 $it" },
+        details.ownAmount?.let { "본인 부담액 $it" },
+        details.krwAmount?.let { "원화 환산 ${it}원" },
+        details.topup?.let { "충전 ${it.amount} → ${it.received}" },
+        latest.receipt?.items?.joinToString(", ") { item ->
+            val discounts = item.discounts.joinToString(" ") { "${it.name} −${it.amount}" }
+            "${item.name} ${item.quantity}개 · ${item.unitPrice} $discounts".trim()
+        }?.ifBlank { null },
+        latest.receipt?.adjustments?.joinToString(", ") {
+            it.name + (if (it.kind == "discount") " −" else " +") + it.amount
+        }?.ifBlank { null },
+        latest.memo.ifBlank { null },
+    ).joinToString(" · ")
+}
+
+@Composable
+private fun DraftConflictCard(latest: ExpenseDraft, day: DayData?) {
+    Surface(modifier = Modifier.fillMaxWidth(), shape = PaperShape, color = MaterialTheme.colorScheme.tertiaryContainer) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text("서버의 최신 초안", style = MaterialTheme.typography.titleMedium)
+            Text(draftSummary(latest, day), style = MaterialTheme.typography.bodyMedium)
+            Text("아래에는 이 휴대폰에서 편집한 내용을 남겨뒀어요. 빠진 내용을 반영하고 확정해 주세요.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
 
 @Composable
 private fun EditorConflictCard(current: RecordDetail) {

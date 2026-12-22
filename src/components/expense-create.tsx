@@ -1,5 +1,6 @@
 "use client";
 import { ExpenseForm } from "./expense-form";
+import { useExpenseDrafts } from "./expense-drafts";
 import { LedgerState } from "./ledger-state";
 import { useBook } from "@/lib/use-operations";
 import { expenseWithAvailableAssets } from "@/lib/entry-assets";
@@ -9,11 +10,23 @@ import Link from "next/link";
 import { isRecurringEnded, recurringDraft, recurringSeries } from "@/lib/recurring";
 import { useRecurring } from "@/lib/use-recurring";
 import type { ExpenseInput } from "@/lib/expense";
-export function ExpenseCreate({ date, requestedDate, assetId, templateId, cardId, recurringId, recurringMonth }: { date: string; requestedDate?: string | null; assetId?: string; templateId?: string; cardId?: string; recurringId?: string; recurringMonth?: string }) {
+function ResumeDraft({ id, recorded }: { id: string; recorded: boolean }) {
+  const { data, error, mutate } = useExpenseDrafts(true);
+  if (!data) return <LedgerState error={error} retry={() => void mutate()} />;
+  const draft = data.find(item => item.id === id);
+  if (!draft) return <div className="rounded-3xl bg-card p-8">
+    <p>{recorded ? "이미 지출로 확정한 초안이에요." : "이 초안을 찾을 수 없어요. 이미 확정했는지 확인해 주세요."}</p>
+    <Link href={recorded ? `/transactions/${encodeURIComponent(id)}` : "/review"} className="mt-4 inline-block text-primary">{recorded ? "확정한 지출 보기" : "정리할 일로 돌아가기"}</Link>
+  </div>;
+  return <ExpenseForm key={`${id}:${draft.revision}`} date={draft.expense.paymentDate} draftScope={`server:${id}`} serverDraft={draft} />;
+}
+
+export function ExpenseCreate({ date, requestedDate, assetId, templateId, cardId, recurringId, recurringMonth, draftId }: { date: string; requestedDate?: string | null; assetId?: string; templateId?: string; cardId?: string; recurringId?: string; recurringMonth?: string; draftId?: string }) {
   const { data: book, error, retry } = useBook();
   const series = useRecurring(Boolean(recurringId));
   const data = book?.assets;
   if (!book) return <LedgerState error={error} retry={retry} />;
+  if (draftId) return <ResumeDraft id={draftId} recorded={book.expenses.some(expense => expense.id === draftId)} />;
   const draftScope = JSON.stringify([requestedDate ?? null, assetId ?? null, templateId ?? null, cardId ?? null, recurringId ?? null, recurringMonth ?? null]);
   if (recurringId) {
     if (!series.data) return <LedgerState error={series.error} retry={() => { void series.mutate(); }} />;

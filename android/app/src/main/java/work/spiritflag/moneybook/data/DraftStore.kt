@@ -61,6 +61,7 @@ internal fun ExpenseDraft.toJson(): JSONObject = JSONObject()
     .put("expenseDetails", expenseDetails?.toJson() ?: JSONObject.NULL)
     .put("paymentLocked", paymentLocked).put("installmentLocked", installmentLocked)
     .put("operationJson", operationJson ?: JSONObject.NULL)
+    .apply { draftRevision?.let { put("draftRevision", it) } }
 
 internal fun JSONObject.toDraft() = ExpenseDraft(
     id = getString("id"),
@@ -82,6 +83,7 @@ internal fun JSONObject.toDraft() = ExpenseDraft(
     paymentLocked = optBoolean("paymentLocked"),
     installmentLocked = optBoolean("installmentLocked"),
     operationJson = stringOrNull("operationJson"),
+    draftRevision = if (isNull("draftRevision")) null else getInt("draftRevision"),
 )
 
 internal fun JSONObject.stringOrNull(key: String): String? = if (isNull(key)) null else getString(key)
