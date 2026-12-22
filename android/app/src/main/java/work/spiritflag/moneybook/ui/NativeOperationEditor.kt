@@ -65,7 +65,7 @@ internal fun NativeOperationEditor(state: AppState, actions: AppActions) {
     val assets = state.day?.assets.orEmpty().map { it.id to it.name }
     val accounts = state.day?.choices.orEmpty().filter { it.kind == "account" && it.currency == "KRW" }
         .mapNotNull { choice -> choice.assetId?.let { it to choice.name } }
-    val currencies = state.day?.currencies.orEmpty().map { it.id to it.name }
+    val currencies = expenseCurrencies(state.day).map { it.id to it.name }
     val expenses = state.day?.operationExpenseChoices.orEmpty()
     val tolls = state.day?.operationTollChoices.orEmpty()
     var confirmDiscard by rememberSaveable(draft.id) { mutableStateOf(false) }

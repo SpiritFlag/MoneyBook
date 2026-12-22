@@ -39,6 +39,8 @@ private val builtInCurrencies = listOf(
     CurrencyChoice("USD", "미국 달러", "USD", 2),
     CurrencyChoice("JPY", "일본 엔", "JPY", 0),
     CurrencyChoice("EUR", "유로", "EUR", 2),
+    CurrencyChoice("MYR", "말레이시아 링깃", "MYR", 2),
+    CurrencyChoice("HKD", "홍콩 달러", "HKD", 2),
     CurrencyChoice("MCASH", "M캐시", "M캐시", 0),
     CurrencyChoice("RC", "로얄 크리스탈", "RC", 0),
 )

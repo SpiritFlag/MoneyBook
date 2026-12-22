@@ -314,6 +314,7 @@ private val signedInput = Regex("""-?\d*(\.\d*)?""")
 private val exactSignedAmount = Regex("""-?\d+(\.\d+)?""")
 private val managementRate = Regex("""\d{1,9}(\.\d{1,8})?""")
 private val nonGameCodes = setOf("KRW", "USD", "JPY", "EUR")
+private val legacyGameCodes = setOf("MYR", "HKD")
 
 private fun managementProblem(kind: String, value: JSONObject, currencies: List<CurrencyChoice>): String? {
     if (kind == "asset" || kind == "card") {
@@ -332,6 +333,7 @@ private fun managementProblem(kind: String, value: JSONObject, currencies: List<
     if (kind == "currency") {
         val code = value.string("code")
         if (code.isBlank() || code.first().isWhitespace() || ':' in code || code in nonGameCodes) return "재화 코드를 확인해 주세요."
+        if (code in legacyGameCodes && value.optInt("revision", 0) <= 0) return "재화 코드를 확인해 주세요."
         if (!managementRate.matches(value.string("fixedRate"))) return "고정 환율의 자릿수를 확인해 주세요."
     }
     if (kind == "asset-order" && value.arrayStrings("ids").isEmpty()) return "순서를 바꿀 자산이 없어요."

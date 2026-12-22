@@ -546,6 +546,13 @@ test("native search uses the same collection filters as the web", async () => {
   assert.equal(mobileSearch(data.book(), "거래", "", "", "all").rows.length, 2);
 });
 
+test("모바일 통화 목록에 홍콩 달러를 소수 둘째 자리까지 지원하는 외화로 제공한다", () => {
+  const day = mobileDay(setup().book(), "2026-12-05", new Date("2026-12-05T03:00:00Z"));
+  assert.deepEqual(day.currencies.find(currency => currency.id === "HKD"), {
+    id: "HKD", name: "홍콩 달러 · HKD", unit: "HKD", digits: 2, fixedRate: null,
+  });
+});
+
 test("말레이시아 링깃을 웹과 모바일 통화 목록에 제공하고 소수 둘째 자리까지 저장한다", async () => {
   const data = setup();
   const date = "2026-12-04";
