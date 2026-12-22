@@ -43,7 +43,7 @@ export const mcpGuide = {
     "The loan category denotes principal, excluded from income/consumption but kept in full cash flow. Linked loan payments derive repayment history from one expense; never post loan history again.",
     "Every tool is read-only. There are no Buddy evaluation tools or writes. Start with explore_activity and follow objective changes to records and relationships; interpretation belongs to the caller.",
     "Only the authenticated Clerk user's current MoneyBook is visible. Legacy archived data is a separate book.",
-    "Persisted amounts are decimal strings in their original currency. Derived amounts are integer minor units; KRW has 0 decimal places, USD/EUR/MYR have 2. Never add different currencies together.",
+    "Persisted amounts are decimal strings in their original currency. Derived amounts are integer minor units. KRW/JPY have 0 decimal places, USD/HKD/EUR/MYR have 2. Never add different currencies together.",
     "null means unknown, not zero. Unknown times are never inferred. Foreign currency consumption without a fixed KRW valuation is excluded from KRW totals and counted as pending.",
     "Daily/monthly consumption uses the 05:00 book-day boundary, personal shares, cancellations, insurance recoveries, and period allocation. Asset ledgers/card approvals use actual payment dates and full payment amounts.",
     "Expense paymentDate/time and useDate/useTime are Seoul dates and times. Optional paymentLocal and useLocal retain the original local date, time and IANA timeZone. An unknown time keeps the entered date without conversion.",
