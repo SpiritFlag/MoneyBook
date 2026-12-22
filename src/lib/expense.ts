@@ -56,6 +56,11 @@ export function formatMoney(value: string, currency: Currency, definitions: read
 }
 
 const dateSchema = z.string().refine((value) => parseDateQuery(value) !== null, "실제 있는 날짜를 입력해 주세요.");
+const localEventSchema = z.object({
+  date: dateSchema,
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
+  timeZone: z.string().min(1).max(80),
+});
 const moneySchema = z.string().max(18).regex(/^\d+(?:\.\d+)?$/, "금액을 숫자로 입력해 주세요.");
 const namedAmount = z.object({ id: z.string().min(1).max(80), name: z.string().trim().min(1, "할인·가산 이름을 입력해 주세요.").max(100), amount: moneySchema });
 const baseExpenseSchema = z.object({
@@ -70,6 +75,9 @@ const baseExpenseSchema = z.object({
   installmentMonths: z.number().int("할부 개월 수는 정수로 입력해 주세요.").min(2, "무이자 할부는 2개월 이상으로 입력해 주세요.").max(600, "할부 개월 수는 600개월까지 입력할 수 있어요.").optional(),
   debitCardId: z.string().uuid().nullable().optional(),
   paymentDate: dateSchema,
+  // The ordinary date/time pairs stay in Seoul time for all ledger consumers.
+  paymentLocal: localEventSchema.optional(),
+  useLocal: localEventSchema.optional(),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "시각을 확인해 주세요.").nullable(),
   useKind: z.enum(["once", "period"]),
   monthlyRecurring: z.boolean().optional(),
@@ -296,10 +304,11 @@ export function monthAmount(value: ExpenseInput, month: string): number | null |
 }
 
 export function followsPaymentDate(value: ExpenseInput): boolean {
-  return value.useDateFollowsPayment ?? value.useDate === value.paymentDate;
+  return value.useDateFollowsPayment ?? (value.useLocal?.date ?? value.useDate) === (value.paymentLocal?.date ?? value.paymentDate);
 }
 export function followsPaymentTime(value: ExpenseInput): boolean {
-  return value.useTimeFollowsPayment ?? value.useTime === value.time;
+  return value.useTimeFollowsPayment ?? (value.paymentLocal?.timeZone === value.useLocal?.timeZone &&
+    (value.useLocal ? value.useLocal.time : value.useTime) === (value.paymentLocal ? value.paymentLocal.time : value.time));
 }
 export function changeExpenseTime(value: ExpenseInput, field: "time" | "useTime", time: string | null): ExpenseInput {
   if (field === "useTime") return { ...value, useTime: time, useTimeFollowsPayment: false };

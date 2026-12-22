@@ -1,7 +1,8 @@
 "use client";
 import { useCurrencies } from "@/lib/use-currencies";
 import { TimeInput } from "./time-input";
-import { bookDate } from "@/lib/date";
+import { toLocalDraft, toSeoulExpense, type ExpenseTimeDraft } from "@/lib/expense-time";
+import { ExpenseZoneField, previewLocalTime, TimePreview } from "./expense-zone-field";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Check, Save } from "lucide-react";
@@ -30,8 +31,14 @@ export function ExpenseForm({ date, existing, initialAsset, initialDraft, hasVer
   const router = useRouter();
   const assets = useAssets();
   const cards = useCards();
-  const [draft, setValue] = useState<ExpenseInput>(() => existing ? structuredClone(existing) : initialDraft ? structuredClone(initialDraft) : initialAsset ? { ...newExpense(date), assetId: initialAsset.id, paymentKind: initialAsset.kind, paymentMethod: initialAsset.name, currency: initialAsset.currency, receiptCurrency: initialAsset.currency } : newExpense(date));
-  const value = expenseWithAvailableAssets(draft, assets.data ?? [], cards.data ?? [], existing);
+  const [draft, setValue] = useState<ExpenseTimeDraft>(() => toLocalDraft(existing ? structuredClone(existing) : initialDraft ? structuredClone(initialDraft) : initialAsset ? { ...newExpense(date), assetId: initialAsset.id, paymentKind: initialAsset.kind, paymentMethod: initialAsset.name, currency: initialAsset.currency, receiptCurrency: initialAsset.currency } : newExpense(date)));
+  const value: ExpenseTimeDraft = expenseWithAvailableAssets(draft, assets.data ?? [], cards.data ?? [], existing);
+  const paymentZone = value.paymentTimeZone ?? "Asia/Seoul";
+  const linkedTime = followsPaymentTime(value);
+  const useZone = linkedTime ? paymentZone : value.useTimeZone ?? "Asia/Seoul";
+  const paymentPreview = previewLocalTime(value.paymentDate, value.time, paymentZone);
+  const usePreview = value.useKind === "period" ? null : linkedTime && value.useDate === value.paymentDate
+    ? paymentPreview : previewLocalTime(value.useDate, value.useTime, useZone);
   const paymentAssets = (assets.data ?? []).filter(asset => asset.currency === value.currency && availableForEntry(asset, value.assetId));
   const paymentCards = (cards.data ?? []).filter(card => card.kind === "debit" && assets.data?.some(asset => asset.id === card.assetId && asset.currency === value.currency && (!asset.hidden || card.id === value.debitCardId)));
   const [revision] = useState(existing?.revision);
@@ -41,10 +48,11 @@ export function ExpenseForm({ date, existing, initialAsset, initialDraft, hasVer
   const submitting = useRef(false);
   const requestId = useRef(existing?.id ?? "");
   const errorRef = useRef<HTMLDivElement>(null);
-  function change(next: ExpenseInput) {
+  function change(next: ExpenseTimeDraft) {
     if (next.paymentKind !== "card" && next.installmentMonths !== undefined) next = { ...next, installmentMonths: undefined };
     if (next.useKind === "once") next = { ...next, monthlyRecurring: false };
-    if (next.useKind === "period") next = { ...next, useTime: null, useTimeFollowsPayment: false };
+    if (next.useKind === "period") next = { ...next, useTime: null, useTimeFollowsPayment: false, useTimeZone: undefined };
+    else if (followsPaymentTime(next)) next = { ...next, useTimeZone: next.paymentTimeZone };
     const definition = currencyDefinitions.data?.find(c => c.code === next.currency);
     if (definition) {
       const amount = toMinor(next.paidAmount, next.currency);
@@ -85,7 +93,14 @@ export function ExpenseForm({ date, existing, initialAsset, initialDraft, hasVer
     <form noValidate onSubmit={async (event) => {
       event.preventDefault();
       if (submitting.current) return;
-      const parsed = expenseInputSchema.safeParse(value);
+      let expense: ExpenseInput;
+      try {
+        expense = toSeoulExpense(value);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "현지 일시와 시간대를 확인해 주세요.");
+        return;
+      }
+      const parsed = expenseInputSchema.safeParse(expense);
       if (!parsed.success) { setError(parsed.error.issues.map((issue) => issue.message).filter((message, index, all) => all.indexOf(message) === index).slice(0, 4).join(" ")); return; }
       submitting.current = true; setBusy(true); setError("");
       if (!requestId.current) requestId.current = crypto.randomUUID();
@@ -129,16 +144,31 @@ export function ExpenseForm({ date, existing, initialAsset, initialDraft, hasVer
               {!card && assets.error ? <p role="alert" className="text-sm text-destructive">자산을 불러오지 못했어요. <button type="button" className="underline" onClick={() => { void assets.mutate(); }}>다시 불러오기</button></p> : null}
               <Field label={card ? "승인일" : "결제일"}><input className="form-control" type="date" min="1900-01-01" max="9999-12-31" value={value.paymentDate} onChange={(e) => field("paymentDate", e.target.value)} /></Field>
               <Field label={card ? "승인 시각 (선택)" : "결제 시각 (선택)"} hint="모르면 비워 두세요. 시각 미확인으로 남겨요."><TimeInput value={value.time} onChange={time => field("time", time)} /></Field>
+              <ExpenseZoneField label={card ? "승인 시간대" : "결제 시간대"} zone={paymentZone} preview={paymentPreview}
+                onChange={paymentTimeZone => change({ ...value, paymentTimeZone })} />
               <Field label={value.useKind === "period" ? "이용 시작일" : "이용일"} hint={followsPaymentDate(value) ? "결제일을 따라가요. 직접 바꾸면 별도 이용일로 유지돼요." : "직접 지정한 이용일이에요. 결제일을 바꿔도 유지돼요."}><input className="form-control" type="date" min="1900-01-01" max="9999-12-31" value={value.useDate} onChange={(e) => field("useDate", e.target.value)} /></Field>
-              {value.useKind === "once" ? <div className="space-y-3">
-                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!followsPaymentTime(value)} onChange={e => change({ ...value, useTimeFollowsPayment: !e.target.checked, useTime: e.target.checked ? value.useTime : value.time })} />이용 시각을 따로 입력</label>
-                {followsPaymentTime(value) ? <p className="text-xs leading-5 text-muted-foreground">{value.time === null ? "결제 시각과 함께 시각 미확인으로 남겨요." : `결제 시각 ${value.time}과 같게 기록해요.`}</p> : <Field label="이용 시각 (선택)" hint="일일 내역을 정렬할 시각이에요. 모르면 비워 두세요."><TimeInput value={value.useTime} onChange={time => field("useTime", time)} /></Field>}
-              </div> : null}
+              {value.useKind === "once" && <>
+                <div className="min-w-0 space-y-3">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={!linkedTime} onChange={e => change({
+                      ...value, useTimeFollowsPayment: !e.target.checked,
+                      useTime: e.target.checked ? value.useTime : value.time, useTimeZone: paymentZone,
+                    })} />
+                    이용 시각·시간대를 따로 입력
+                  </label>
+                  {linkedTime ? <>
+                    <p className="text-xs leading-5 text-muted-foreground">{value.time === null ? "결제와 같은 시간대에 시각 미확인으로 남겨요." : `결제 시각 ${value.time}과 시간대를 따라가요.`}</p>
+                    {value.useDate !== value.paymentDate && <TimePreview preview={usePreview} zone={useZone} />}
+                  </> : <Field label="이용 시각 (선택)" hint="일일 내역을 정렬할 시각이에요. 모르면 비워 두세요."><TimeInput value={value.useTime} onChange={time => field("useTime", time)} /></Field>}
+                </div>
+                {!linkedTime && <ExpenseZoneField label="이용 시간대" zone={useZone} preview={usePreview}
+                  onChange={useTimeZone => change({ ...value, useTimeZone })} />}
+              </>}
               {value.useKind === "period" ? <Field label="이용 종료일"><input className="form-control" type="date" min={value.useDate} max="9999-12-31" value={value.useEnd ?? ""} onChange={(e) => field("useEnd", e.target.value || null)} /></Field> : <div className="flex items-end"><Button type="button" variant="ghost" className="text-primary" onClick={() => change({ ...value, useDate: value.paymentDate, useDateFollowsPayment: true })}>결제일과 같게 · 자동 연결</Button></div>}
             </div>
             {value.useKind === "period" ? <div className="mt-5"><Field label="월간 소비 반영"><select className="form-control" value={value.allocation} onChange={(e) => field("allocation", e.target.value as ExpenseInput["allocation"])}><option value="start">시작월에 전액</option><option value="period-months">이용 시작일 기준으로 매월 균등 배분</option><option value="annual">연간 결제 · 12개월 배분</option></select></Field><p className="mt-3 text-xs leading-5 text-muted-foreground">기간형 이용은 월간 정기지출에 반영해요. {value.allocation === "period-months" && "매달 이용 시작일과 같은 날짜까지 이용하면 그달도 포함해요. 해당 날짜가 없는 달만 말일을 기준으로 해요. "}{value.allocation !== "start" && "원 단위 나머지는 첫 달에 더해요."}</p></div> : null}
           </FormSection>
-          {!card && assets.data ? <TopupEditor value={value} change={change} assets={assets.data} cards={cards.data ?? []} fixedRate={fixedCurrency?.fixedRate} /> : null}
+          {!card && assets.data ? <TopupEditor value={value} paymentDateInSeoul={paymentPreview?.seoul?.date} change={change} assets={assets.data} cards={cards.data ?? []} fixedRate={fixedCurrency?.fixedRate} /> : null}
           <FormSection number="03" title="상품과 명세" description="확인한 내용만 채워도 괜찮아요. 할인은 해당 상품 아래에, 전체 할인·가산은 따로 기록해요."><ReceiptEditor value={value} onChange={change} disabled={busy} /></FormSection>
           <FormSection number="04" title="내가 부담한 금액">
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={value.shared} onChange={(e) => change({ ...value, shared: e.target.checked, ownAmount: e.target.checked ? value.ownAmount ?? (value.paidAmount || "0") : null })} />다른 사람과 비용을 나눴어요</label>
@@ -149,7 +179,7 @@ export function ExpenseForm({ date, existing, initialAsset, initialDraft, hasVer
           <FormSection number="05" title="메모"><Field label="기억해 둘 내용 (선택)"><textarea lang="ko" inputMode="text" className="form-control min-h-24 resize-y" maxLength={2000} placeholder="영수증에서 확인할 내용이나 거래의 맥락을 남겨보세요." value={value.memo} onChange={(e) => field("memo", e.target.value)} /></Field></FormSection>
         </div>
         <aside className="min-w-0 xl:sticky xl:top-7 xl:self-start">
-          <div className="daily-summary rounded-3xl p-6">{hasLoanPrincipal(value) ? <p className="mb-4 text-xs leading-6 text-primary">대출 원금은 소비에서 제외해요. 이자는 대출 이외의 카테고리로 기록해 주세요.</p> : null}<h2 className="text-sm font-semibold">저장 전 확인</h2><dl className="mt-5 space-y-4"><div><dt className="text-xs text-muted-foreground">실제 결제</dt><dd className="mt-1 break-words text-2xl font-semibold tabular-nums">{formatMoney(value.paidAmount || "0", value.currency)}</dd></div><div><dt className="text-xs text-muted-foreground">내 소비</dt><dd className="mt-1 break-words text-xl font-semibold text-primary tabular-nums">{formatMinor(consumptionMinor(value), value.currency)}</dd></div></dl>{value.currency !== "KRW" ? <p className="mt-3 text-xs text-muted-foreground">{personalKrw === null ? "원화 미확정 · 원화 합계에서 분리" : `원화 소비 ${formatMinor(personalKrw, "KRW")}`}</p> : null}<p className="mt-4 text-xs leading-5 text-muted-foreground">{value.useKind === "period" ? "월간 정기지출에 반영" : `${value.useDate ? bookDate(value.useDate, value.useTime) : "이용일 미입력"} 소비에 반영 · 05시 기준`}</p></div>
+          <div className="daily-summary rounded-3xl p-6">{hasLoanPrincipal(value) ? <p className="mb-4 text-xs leading-6 text-primary">대출 원금은 소비에서 제외해요. 이자는 대출 이외의 카테고리로 기록해 주세요.</p> : null}<h2 className="text-sm font-semibold">저장 전 확인</h2><dl className="mt-5 space-y-4"><div><dt className="text-xs text-muted-foreground">실제 결제</dt><dd className="mt-1 break-words text-2xl font-semibold tabular-nums">{formatMoney(value.paidAmount || "0", value.currency)}</dd></div><div><dt className="text-xs text-muted-foreground">내 소비</dt><dd className="mt-1 break-words text-xl font-semibold text-primary tabular-nums">{formatMinor(consumptionMinor(value), value.currency)}</dd></div></dl>{value.currency !== "KRW" ? <p className="mt-3 text-xs text-muted-foreground">{personalKrw === null ? "원화 미확정 · 원화 합계에서 분리" : `원화 소비 ${formatMinor(personalKrw, "KRW")}`}</p> : null}<p className="mt-4 text-xs leading-5 text-muted-foreground">{value.useKind === "period" ? "월간 정기지출에 반영" : usePreview?.bookDay ? `${usePreview.bookDay} 소비에 반영 · 한국 05시 기준` : "이용 날짜와 시각을 확인해 주세요."}</p></div>
           <div className="mt-4"><ReceiptSummary expense={value} /></div>
           <div ref={errorRef} tabIndex={-1} role={error ? "alert" : undefined} className={error ? "mt-4 rounded-xl bg-red-50 p-4 text-sm leading-6 text-destructive" : ""}>{error}</div>
           <Button type="submit" size="lg" disabled={busy} className="mt-5 w-full"><Save size={16} />{busy ? "저장 중…" : existing ? "수정 저장" : "저장하고 상세 보기"}</Button>

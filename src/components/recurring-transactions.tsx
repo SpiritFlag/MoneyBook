@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useRecurring } from "@/lib/use-recurring";
 import { recurringRows, shiftMonth, validMonth } from "@/lib/recurring";
 import { useCurrencies } from "@/lib/use-currencies";
+import { ExpenseEventTime } from "./expense-event-time";
 import { LedgerState } from "./ledger-state";
 import { Button } from "./ui/button";
 
@@ -65,8 +66,8 @@ export function RecurringTransactions({ initialMonth }: { initialMonth: string }
         const shown = recorded ?? row.previous ?? row.latest;
         return (
           <tr key={row.id} className={`border-b border-border/60 last:border-0${recorded ? " bg-muted" : ""}`}>
-            <td className="px-4 py-5 whitespace-nowrap tabular-nums">
-              {row.paymentDate ? <time dateTime={row.paymentDate}>{row.paymentDate}</time> : "—"}
+            <td className="px-4 py-5 tabular-nums">
+              {recorded?.paymentLocal ? <span className="block min-w-36 text-xs leading-5"><ExpenseEventTime expense={recorded} event="payment">{row.paymentDate}</ExpenseEventTime></span> : row.paymentDate ? <time className="whitespace-nowrap" dateTime={row.paymentDate}>{row.paymentDate}</time> : "—"}
               {!recorded && row.previous && <span className="block text-xs text-muted-foreground">초안 기준</span>}
             </td>
             <th scope="row" className="px-4 py-5 font-medium">

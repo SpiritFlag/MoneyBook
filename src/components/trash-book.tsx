@@ -8,6 +8,7 @@ import { trashExpiresAt } from "@/lib/trash";
 import type { TrashEntry } from "@/lib/trash";
 import { operationLabels } from "@/lib/operations";
 import { useCurrencies } from "@/lib/use-currencies";
+import { formatLocalEvent } from "@/lib/expense-time";
 import { LedgerState } from "./ledger-state";
 import { Button } from "./ui/button";
 
@@ -37,7 +38,7 @@ export function TrashBook() {
     {!data.length ? <div className="book-sheet rounded-3xl bg-card p-10 text-center text-muted-foreground">휴지통이 비어 있어요.</div> : <ul className="space-y-4">{[...data].sort((a, b) => b.deletedAt.localeCompare(a.deletedAt)).map(entry => {
       const expense = entry.expenses[0], operation = entry.operations[0];
       return <li key={entry.id} className="book-sheet flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-card p-6">
-        <div className="min-w-0"><p className="text-xs text-muted-foreground">{expense ? "지출" : operationLabels[operation.kind]} · {expense?.paymentDate ?? operation.date}</p><h2 className="mt-2 break-words text-lg font-semibold">{expense?.title ?? operation.title}</h2>{expense ? <p className="mt-1 text-primary">{formatMoney(expense.paidAmount, expense.currency)}</p> : null}<p className="mt-3 text-xs leading-6 text-muted-foreground">삭제 {dateTime(new Date(entry.deletedAt))}<br />{dateTime(trashExpiresAt(entry))}부터 복원 불가 · 이후 자동 제거</p>{expense && entry.operations.length ? <p className="mt-1 text-xs text-muted-foreground">연결 충전 {entry.operations.length}건도 함께 복원해요.</p> : null}</div>
+        <div className="min-w-0"><p className="text-xs text-muted-foreground">{expense ? "지출" : operationLabels[operation.kind]} · {expense ? formatLocalEvent(expense, "payment") ?? expense.paymentDate : operation.date}</p><h2 className="mt-2 break-words text-lg font-semibold">{expense?.title ?? operation.title}</h2>{expense ? <p className="mt-1 text-primary">{formatMoney(expense.paidAmount, expense.currency)}</p> : null}<p className="mt-3 text-xs leading-6 text-muted-foreground">삭제 {dateTime(new Date(entry.deletedAt))}<br />{dateTime(trashExpiresAt(entry))}부터 복원 불가 · 이후 자동 제거</p>{expense && entry.operations.length ? <p className="mt-1 text-xs text-muted-foreground">연결 충전 {entry.operations.length}건도 함께 복원해요.</p> : null}</div>
         <Button variant="secondary" disabled={busy !== null} onClick={() => restore(entry)}><RotateCcw size={16} />{busy === entry.id ? "복원 중…" : "복원하기"}</Button>
       </li>;
     })}</ul>}

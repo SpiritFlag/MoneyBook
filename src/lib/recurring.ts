@@ -69,7 +69,7 @@ export function recurringDraft(source: Expense, month: string, id: () => string 
   const draft = expenseInputSchema.parse(structuredClone(source));
   return {
     ...draft, monthlyRecurring: true, recurringSeriesId: recurringSeries(source), recurringSourceId: source.id,
-    paymentDate: moveDate(source.paymentDate, 1), time: null,
+    paymentDate: moveDate(source.paymentDate, 1), time: null, paymentLocal: undefined, useLocal: undefined,
     useDate: moveDate(source.useDate, 1), useEnd: source.useEnd ? moveDate(source.useEnd, 1) : null,
     useTime: null, useTimeFollowsPayment: false, sortOrder: 0, orderReference: null, orderSide: "after",
     krwAmount: source.currency === "KRW" ? source.krwAmount : null, valuationRate: null, valuationSource: null,
